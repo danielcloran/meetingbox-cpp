@@ -154,18 +154,33 @@ bool SDL2Renderer::paint_to_renderer(const GraphicsContext &context) {
   GraphicsContext box(kBoxWidth, kBoxHeight);
   paint_box_layout(context, box);
 
+  // One texture upload. Point-by-point DrawPoint cannot hold the 20 ms
+  // present period (192x192 points per frame). The pixels are the same.
+  SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormat(
+      0, kBoxWidth, kBoxHeight, 24, SDL_PIXELFORMAT_RGB24);
+  if (!surface)
+    return false;
+  const auto &pixels = box.get_pixels();
+  auto *bytes = static_cast<uint8_t *>(surface->pixels);
+  for (int y = 0; y < kBoxHeight; ++y) {
+    uint8_t *row = bytes + static_cast<size_t>(y) * static_cast<size_t>(surface->pitch);
+    const Pixel *src = pixels.data() + static_cast<size_t>(y) * kBoxWidth;
+    for (int x = 0; x < kBoxWidth; ++x) {
+      row[x * 3] = src[x].r;
+      row[x * 3 + 1] = src[x].g;
+      row[x * 3 + 2] = src[x].b;
+    }
+  }
+  SDL_Texture *uploaded = SDL_CreateTextureFromSurface(renderer_, surface);
+  SDL_FreeSurface(surface);
+  if (!uploaded)
+    return false;
+
   SDL_SetRenderDrawColor(renderer_, kBoxBackground.r, kBoxBackground.g,
                          kBoxBackground.b, 0xFF);
   SDL_RenderClear(renderer_);
-
-  const auto &pixels = box.get_pixels();
-  for (int y = 0; y < kBoxHeight; ++y) {
-    for (int x = 0; x < kBoxWidth; ++x) {
-      const Pixel &pixel = pixels[y * kBoxWidth + x];
-      SDL_SetRenderDrawColor(renderer_, pixel.r, pixel.g, pixel.b, 0xFF);
-      SDL_RenderDrawPoint(renderer_, x, y);
-    }
-  }
+  SDL_RenderCopy(renderer_, uploaded, nullptr, nullptr);
+  SDL_DestroyTexture(uploaded);
 
   if (draw_borders_) {
     SDL_SetRenderDrawColor(renderer_, 0x40, 0x40, 0x40, 0xFF);

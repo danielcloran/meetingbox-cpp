@@ -75,7 +75,9 @@ cc_library(
     name = "timebox_host",
     srcs = [
         "timebox/host.cpp",
+        "timebox/kind.cpp",
         "timebox/mcp.cpp",
+        "timebox/stream.cpp",
     ],
     copts = ["-std=c++17"],
     linkopts = ["-pthread"],
@@ -95,10 +97,21 @@ cc_binary(
     deps = [":timebox_host"],
 )
 
+cc_binary(
+    name = "timebox_bench",
+    srcs = ["timebox/bench_main.cpp"],
+    copts = ["-std=c++17"],
+    linkopts = ["-pthread"],
+    deps = [":timebox_host"],
+)
+
 cc_test(
     name = "timebox_host_test",
     size = "small",
-    srcs = ["timebox/host_test.cpp"],
+    srcs = [
+        "timebox/host_test.cpp",
+        "timebox/kind_test.cpp",
+    ],
     copts = ["-std=c++17"],
     linkopts = ["-pthread"],
     deps = [

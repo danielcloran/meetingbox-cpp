@@ -1,23 +1,31 @@
 #ifndef TIMEBOX_HOST_HPP
 #define TIMEBOX_HOST_HPP
 
+#include "timebox/kind.hpp"
+
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
+class TimeboxStream;
+
 // Latest-frame slots for a dumb box. One present thread copies the focused
 // slot and draws it. Control calls only write slots; they do not wait for SDL.
 // A missing or late frame keeps the pixels already on the LEDs.
 //
-// A timer that reaches remaining_ms == 0 is removed on that tick, which frees
-// its slot. If it was focused, focus clears and the last frame stays on the
-// LEDs until the next show or start. Paint processes stay until timebox_stop.
-// Unfocused processes keep running until they finish or are stopped.
+// Every kind shares one tick. A timer, a tape that has scrolled off, or a
+// sequence that played once is removed on the tick that finishes it, which
+// frees its slot. If it was focused, focus clears and the last frame stays
+// on the LEDs until the next show or start. Paint and looping animation stay
+// until timebox_stop. Unfocused processes keep running until they finish or
+// are stopped.
 
 struct TimeboxProcess {
   int id = 0;
@@ -28,6 +36,9 @@ struct TimeboxProcess {
   int remaining_ms = 0;
   uint64_t frame_seq = 0;
   bool done = false;
+  // Tape column at the left of the window. 0 for kinds that do not scroll.
+  int scroll_px = 0;
+  int content_width = 0;
 };
 
 struct TimeboxStatus {
@@ -38,6 +49,23 @@ struct TimeboxStatus {
   uint64_t present_count = 0;
   bool present_running = false;
   bool sdl_ok = false;
+};
+
+// One present, stamped when the frame is published. Latency is measured from
+// the update call to the first mark whose frame_seq includes that update.
+struct TimeboxPresentMark {
+  uint64_t count = 0;
+  uint64_t frame_seq = 0;
+  int64_t steady_ns = 0;
+  int64_t system_ns = 0;
+};
+
+struct TimeboxPresented {
+  std::vector<uint8_t> frame;
+  uint64_t count = 0;
+  uint64_t frame_seq = 0;
+  int64_t steady_ns = 0;
+  int64_t system_ns = 0;
 };
 
 class TimeboxHost {
@@ -56,37 +84,50 @@ class TimeboxHost {
   TimeboxHost(const TimeboxHost &) = delete;
   TimeboxHost &operator=(const TimeboxHost &) = delete;
 
-  // present_loop draws the focused slot. timer_loop ticks InterruptTimer and
-  // repaints every timer into its own slot, focused or not. A timer that
-  // reaches zero is removed on that tick.
-  void start(bool present_loop = true, bool timer_loop = true);
+  // present_loop draws the focused slot. timer_loop ticks every kind.
+  // stream_port < 0 leaves the low-latency channel off. 0 picks a free port.
+  void start(bool present_loop = true, bool timer_loop = true, int stream_port = -1);
   void shutdown();
+  int stream_port() const;
 
-  // seconds < 0 uses kDefaultTimerSeconds for a timer and is ignored for paint.
+  // seconds < 0 uses kDefaultTimerSeconds for a timer and is ignored otherwise.
+  // speed, direction, and loop apply to tape. fps and loop apply to sequence.
   // focus switches the LEDs and does not stop any other process.
-  // Finished timers are dropped before the name check and the slot allocation.
-  // Eight live (not finished) processes still return "process table full (8)".
-  std::string start_process(const std::string &kind, const std::string &name,
-                            int seconds, bool focus, TimeboxProcess *created);
-  // Removes a process that is still listed, live or not yet reaped.
+  // Finished processes are dropped before the name check and the slot allocation.
+  // Eight live processes still return "process table full (8)".
+  std::string start_process(const std::string &kind, const std::string &name, int seconds, bool focus,
+                            TimeboxProcess *created, double speed_px_s = 60.0,
+                            const std::string &direction = "left", bool loop = true, double fps = 10.0);
   std::string stop_process(int id, const std::string &name, TimeboxProcess *stopped);
   std::string show_process(int id, const std::string &name, TimeboxProcess *focused);
   // rgb is packed RGB888, kWidth * kHeight, no padding. Paint slots only.
-  std::string paint_frame(int id, const uint8_t *rgb, size_t nbytes,
-                          TimeboxProcess *updated);
+  std::string paint_frame(int id, const uint8_t *rgb, size_t nbytes, TimeboxProcess *updated);
+
+  // Chunked RGB888. width is the tape width; sequence ignores it and uses
+  // total_bytes / kFrameBytes. complete is true once the buffer is committed
+  // and the slot frame has been rebuilt.
+  std::string upload_chunk(int id, int offset, int total_bytes, int width, const uint8_t *data,
+                           size_t nbytes, bool *complete, TimeboxProcess *updated);
+  // Applied to the source before this call returns. The present thread shows
+  // the new pixels on its next iteration.
+  std::string update_text(int id, const TimeboxText &text, TimeboxProcess *updated);
+  std::string patch_region(int id, const TimeboxPatch &patch, TimeboxProcess *updated);
+  std::string set_params(int id, const TimeboxParams &params, TimeboxProcess *updated);
+
   // id 0 and an empty name read the focused process.
-  std::string snapshot(int id, const std::string &name, std::vector<uint8_t> *frame,
-                       TimeboxProcess *info);
+  std::string snapshot(int id, const std::string &name, std::vector<uint8_t> *frame, TimeboxProcess *info);
 
   std::vector<TimeboxProcess> list_processes() const;
   TimeboxStatus status() const;
 
   // Test clock. The live loop uses InterruptTimer::tick instead.
-  // Both paths remove a timer on the tick that reaches remaining_ms == 0.
+  // Both paths remove a finished process on the tick that reaches the end.
   void advance_timers(long long dt_ms);
 
   uint64_t present_count() const;
   std::vector<uint8_t> presented_frame() const;
+  TimeboxPresented presented() const;
+  std::vector<TimeboxPresentMark> present_marks_since(uint64_t count) const;
   bool wait_present_count(uint64_t target, int timeout_ms) const;
 
   // Sleep inside the present thread after it has released the slot mutex.
@@ -95,26 +136,23 @@ class TimeboxHost {
   bool wait_until_present_busy(int timeout_ms) const;
 
  private:
-  enum class Kind { Timer, Paint };
-
   struct Slot {
     bool alive = false;
     int id = 0;
     std::string name;
-    Kind kind = Kind::Paint;
-    int total_ms = 0;
-    int remaining_ms = 0;
+    std::unique_ptr<ProcessKind> proc;
     std::vector<uint8_t> frame;
     uint64_t frame_seq = 0;
   };
 
   TimeboxProcess view_locked(const Slot &slot) const;
   int index_locked(int id, const std::string &name, std::string &error) const;
-  // Matches TimeboxProcess.done. Paint slots are never finished.
-  bool finished_timer(const Slot &slot) const;
-  // Caller holds mu_. Clears focus when the focused timer is the one removed.
+  // Caller holds mu_. Clears focus when the focused process is the one removed.
   std::vector<std::pair<std::string, int>> reap_done_locked();
-  void on_timer_draw(long long dt_ms);
+  // Caller holds mu_. Rebuilds slot.frame from the kind. force_seq bumps
+  // frame_seq even when the pixels did not change (an explicit update).
+  void publish_locked(Slot &slot, bool force_seq);
+  void on_tick(long long dt_ms);
   void present_loop();
   void timer_loop();
   bool wait_stop(int ms, const std::atomic<bool> &flag);
@@ -134,6 +172,10 @@ class TimeboxHost {
   mutable std::condition_variable present_cv_;
   std::vector<uint8_t> presented_;
   uint64_t present_count_ = 0;
+  uint64_t present_frame_seq_ = 0;
+  int64_t present_steady_ns_ = 0;
+  int64_t present_system_ns_ = 0;
+  std::deque<TimeboxPresentMark> present_marks_;
   std::atomic<bool> present_running_{false};
   std::atomic<bool> sdl_ok_{false};
   std::atomic<int> present_stall_ms_{0};
@@ -141,6 +183,7 @@ class TimeboxHost {
 
   std::thread present_thread_;
   std::thread timer_thread_;
+  std::unique_ptr<TimeboxStream> stream_;
 };
 
 #endif

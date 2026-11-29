@@ -153,6 +153,8 @@ Json::Value process_json(const TimeboxProcess &process) {
   value["remaining_ms"] = process.remaining_ms;
   value["frame_seq"] = static_cast<Json::UInt64>(process.frame_seq);
   value["done"] = process.done;
+  value["scroll_px"] = process.scroll_px;
+  value["content_width"] = process.content_width;
   return value;
 }
 
@@ -194,15 +196,21 @@ Json::Value tool_list() {
       schema(Json::Value(Json::objectValue), {}));
 
   Json::Value start_props;
-  start_props["kind"] = prop("string", "timer or paint");
+  start_props["kind"] = prop("string", "timer, paint, tape, or sequence");
   start_props["kind"]["enum"] = Json::Value(Json::arrayValue);
   start_props["kind"]["enum"].append("timer");
   start_props["kind"]["enum"].append("paint");
+  start_props["kind"]["enum"].append("tape");
+  start_props["kind"]["enum"].append("sequence");
   start_props["name"] = prop("string", "Unique process name");
-  start_props["seconds"] = prop("integer", "Timer length. Default 60. Ignored for paint.");
+  start_props["seconds"] = prop("integer", "Timer length. Default 60. Ignored for paint, tape, and sequence.");
   start_props["focus"] = prop("boolean", "Show this process on the LEDs. Default true. Does not stop others.");
+  start_props["speed_px_s"] = prop("number", "Tape scroll speed in pixels per second. Default 60. Ignored for other kinds.");
+  start_props["direction"] = prop("string", "Tape direction: left (content moves left) or right. Default left.");
+  start_props["loop"] = prop("boolean", "Tape and sequence. true repeats. false plays once, then the slot is reaped. Default true.");
+  start_props["fps"] = prop("number", "Sequence playback rate, capped at the 50 Hz host tick. Default 10.");
   add("timebox_start",
-      "Start a timer or paint process. At most 8 run at once. Finished timers are dropped first so their slots can be reused; eight live processes still fail. focus defaults to true and does not stop other processes.",
+      "Start a timer, paint, tape, or sequence process. At most 8 run at once. Finished timers, tapes, and sequences are dropped first so their slots can be reused; eight live processes still fail. focus defaults to true and does not stop other processes. Tape and sequence pixels arrive through timebox_upload.",
       schema(std::move(start_props), {"kind", "name"}));
 
   Json::Value id_name;
@@ -222,8 +230,66 @@ Json::Value tool_list() {
   paint_props["frame_base64"] = prop(
       "string", "Packed RGB888, 320x64, panels Left|Front|Top|Right|Back. Lid is panel 2.");
   add("timebox_paint_frame",
-      "Store one RGB888 frame on a paint process. Works while that process is unfocused.",
+      "Store one RGB888 frame on a paint process. Works while that process is unfocused. Tape and sequence do not accept this; upload those once and then patch.",
       schema(std::move(paint_props), {"process_id", "frame_base64"}));
+
+  Json::Value upload_props;
+  upload_props["process_id"] = prop("integer", "Tape or sequence process id");
+  upload_props["data_base64"] = prop("string", "Chunk of packed RGB888. Tape is one strip, height 64. Sequence is concatenated 320x64 frames.");
+  upload_props["offset"] = prop("integer", "Byte offset of this chunk. Default 0. Chunks may arrive in any order.");
+  upload_props["total_bytes"] = prop("integer", "Full payload size. Tape: width*64*3, width 1..8192. Sequence: N*61440, N 1..64.");
+  upload_props["width"] = prop("integer", "Tape width in pixels. Required for tape. Ignored for sequence.");
+  add("timebox_upload",
+      "Upload tape or sequence pixels, in chunks when the strip is large. The previous frame stays up until the last byte arrives. A later upload replaces the pixels without restarting the process or resetting the scroll.",
+      schema(std::move(upload_props), {"process_id", "data_base64", "total_bytes"}));
+
+  Json::Value text_props;
+  text_props["process_id"] = prop("integer", "Running process id");
+  text_props["x"] = prop("integer", "Left edge, in source pixels. Tape uses strip coordinates.");
+  text_props["y"] = prop("integer", "Top edge, in source pixels.");
+  text_props["text"] = prop("string", "Printable ASCII, drawn in the host 8x16 font. The cell is cleared to the background first.");
+  text_props["r"] = prop("integer", "Glyph red 0..255. Default 255.");
+  text_props["g"] = prop("integer", "Glyph green 0..255. Default 255.");
+  text_props["b"] = prop("integer", "Glyph blue 0..255. Default 255.");
+  text_props["bg_r"] = prop("integer", "Cell background red. Default 0.");
+  text_props["bg_g"] = prop("integer", "Cell background green. Default 0.");
+  text_props["bg_b"] = prop("integer", "Cell background blue. Default 0.");
+  text_props["frame_index"] = prop("integer", "Sequence frame to edit. Default -1, the frame on screen.");
+  text_props["box_w"] = prop(
+      "integer",
+      "Glyph box to clear, in pixels. 0 uses the new text width. Set this to the old width when the new text is narrower so leftover glyphs are erased. Must be at least the new text width. Each glyph is a full 8x16 cell, including '.' and ▲/▼.");
+  add("timebox_update_text",
+      "Change text on a running tape, sequence, or paint process. Clears the full glyph box (the wider of the old and new strings, every row of the 8x16 cell) and draws into it. The present thread shows it on the next tick. Does not re-upload or restart.",
+      schema(std::move(text_props), {"process_id", "text"}));
+
+  Json::Value patch_props;
+  patch_props["process_id"] = prop("integer", "Running process id");
+  patch_props["x"] = prop("integer", "Left edge of the rectangle.");
+  patch_props["y"] = prop("integer", "Top edge of the rectangle.");
+  patch_props["w"] = prop("integer", "Width in pixels.");
+  patch_props["h"] = prop("integer", "Height in pixels.");
+  patch_props["pixels_base64"] = prop("string", "Packed RGB888, w*h*3 bytes, row-major.");
+  patch_props["frame_index"] = prop("integer", "Sequence frame to edit. Default -1, the frame on screen. Use this to swap one frame.");
+  add("timebox_patch_region",
+      "Replace a rectangle of source pixels on a running process. For a price, w and h are the full glyph box of the wider string, not the tight ink of either price. Applied before the call returns; the next present shows it.",
+      schema(std::move(patch_props), {"process_id", "w", "h", "pixels_base64"}));
+
+  Json::Value param_props;
+  param_props["process_id"] = prop("integer", "Running process id");
+  param_props["speed_px_s"] = prop("number", "Tape speed in pixels per second, 0..100000.");
+  param_props["direction"] = prop("string", "Tape direction, left or right.");
+  param_props["loop"] = prop("boolean", "Tape and sequence loop flag.");
+  param_props["fps"] = prop("number", "Sequence rate, 1..240, capped at the host tick.");
+  Json::Value color_props;
+  color_props["r"] = prop("integer", "Red 0..255");
+  color_props["g"] = prop("integer", "Green 0..255");
+  color_props["b"] = prop("integer", "Blue 0..255");
+  param_props["color"] = schema(std::move(color_props), {});
+  param_props["color"]["description"] =
+      "Multiply source channels by color/255. 255,255,255 is identity. Black stays black.";
+  add("timebox_set_params",
+      "Change speed, direction, loop, fps, or color on a running process. The slot is rebuilt before the call returns. Playback continues from the current offset or frame.",
+      schema(std::move(param_props), {"process_id"}));
 
   add("timebox_snapshot",
       "Return the latest RGB888 frame for the focused process, or the one named by id or name.",
@@ -278,7 +344,7 @@ Json::Value call_tool(TimeboxHost &host, const Json::Value &id, const Json::Valu
 
   if (name == "timebox_start") {
     if (!args.isMember("kind") || !args["kind"].isString())
-      return tool_fail(id, "kind must be timer or paint");
+      return tool_fail(id, "kind must be timer, paint, tape, or sequence");
     if (!args.isMember("name") || !args["name"].isString())
       return tool_fail(id, "name is required");
     int seconds = -1;
@@ -288,9 +354,33 @@ Json::Value call_tool(TimeboxHost &host, const Json::Value &id, const Json::Valu
       seconds = args["seconds"].asInt();
     }
     const bool focus = args.isMember("focus") ? args["focus"].asBool() : true;
+    double speed = 60;
+    if (args.isMember("speed_px_s") && !args["speed_px_s"].isNull()) {
+      if (!args["speed_px_s"].isNumeric())
+        return tool_fail(id, "speed_px_s must be a number");
+      speed = args["speed_px_s"].asDouble();
+    }
+    std::string direction = "left";
+    if (args.isMember("direction") && !args["direction"].isNull()) {
+      if (!args["direction"].isString())
+        return tool_fail(id, "direction must be left or right");
+      direction = args["direction"].asString();
+    }
+    bool loop = true;
+    if (args.isMember("loop") && !args["loop"].isNull()) {
+      if (!args["loop"].isBool())
+        return tool_fail(id, "loop must be a boolean");
+      loop = args["loop"].asBool();
+    }
+    double fps = 10;
+    if (args.isMember("fps") && !args["fps"].isNull()) {
+      if (!args["fps"].isNumeric())
+        return tool_fail(id, "fps must be a number");
+      fps = args["fps"].asDouble();
+    }
     TimeboxProcess created;
-    const std::string error =
-        host.start_process(args["kind"].asString(), args["name"].asString(), seconds, focus, &created);
+    const std::string error = host.start_process(args["kind"].asString(), args["name"].asString(), seconds,
+                                                 focus, &created, speed, direction, loop, fps);
     if (!error.empty())
       return tool_fail(id, error);
     return tool_ok(id, process_json(created));
@@ -339,6 +429,175 @@ Json::Value call_tool(TimeboxHost &host, const Json::Value &id, const Json::Valu
     payload["frame_seq"] = static_cast<Json::UInt64>(updated.frame_seq);
     payload["focused"] = updated.focused;
     return tool_ok(id, payload);
+  }
+
+  if (name == "timebox_upload") {
+    const int id_arg = args.isMember("process_id") && args["process_id"].isInt() ? args["process_id"].asInt() : 0;
+    if (id_arg == 0)
+      return tool_fail(id, "process_id is required");
+    if (!args.isMember("data_base64") || !args["data_base64"].isString())
+      return tool_fail(id, "data_base64 is required");
+    if (!args.isMember("total_bytes") || !args["total_bytes"].isInt())
+      return tool_fail(id, "total_bytes is required");
+    int offset = 0;
+    if (args.isMember("offset") && !args["offset"].isNull()) {
+      if (!args["offset"].isInt())
+        return tool_fail(id, "offset must be an integer");
+      offset = args["offset"].asInt();
+    }
+    int width = 0;
+    if (args.isMember("width") && !args["width"].isNull()) {
+      if (!args["width"].isInt())
+        return tool_fail(id, "width must be an integer");
+      width = args["width"].asInt();
+    }
+    std::vector<uint8_t> rgb;
+    std::string error;
+    if (!base64_decode(args["data_base64"].asString(), rgb, error))
+      return tool_fail(id, error);
+    bool complete = false;
+    TimeboxProcess updated;
+    error = host.upload_chunk(id_arg, offset, args["total_bytes"].asInt(), width, rgb.data(), rgb.size(),
+                              &complete, &updated);
+    if (!error.empty())
+      return tool_fail(id, error);
+    Json::Value payload = process_json(updated);
+    payload["complete"] = complete;
+    return tool_ok(id, payload);
+  }
+
+  if (name == "timebox_update_text") {
+    const int id_arg = args.isMember("process_id") && args["process_id"].isInt() ? args["process_id"].asInt() : 0;
+    if (id_arg == 0)
+      return tool_fail(id, "process_id is required");
+    if (!args.isMember("text") || !args["text"].isString())
+      return tool_fail(id, "text is required");
+    auto channel = [&](const char *key, int fallback, uint8_t &out) -> std::string {
+      if (!args.isMember(key) || args[key].isNull()) {
+        out = static_cast<uint8_t>(fallback);
+        return {};
+      }
+      if (!args[key].isInt())
+        return std::string(key) + " must be an integer";
+      const int n = args[key].asInt();
+      if (n < 0 || n > 255)
+        return std::string(key) + " must be 0..255";
+      out = static_cast<uint8_t>(n);
+      return {};
+    };
+    TimeboxText text;
+    text.text = args["text"].asString();
+    text.x = args.isMember("x") && args["x"].isInt() ? args["x"].asInt() : 0;
+    text.y = args.isMember("y") && args["y"].isInt() ? args["y"].asInt() : 0;
+    text.frame_index = args.isMember("frame_index") && args["frame_index"].isInt() ? args["frame_index"].asInt() : -1;
+    text.box_w = args.isMember("box_w") && args["box_w"].isInt() ? args["box_w"].asInt() : 0;
+    std::string error = channel("r", 255, text.r);
+    if (error.empty())
+      error = channel("g", 255, text.g);
+    if (error.empty())
+      error = channel("b", 255, text.b);
+    if (error.empty())
+      error = channel("bg_r", 0, text.bg_r);
+    if (error.empty())
+      error = channel("bg_g", 0, text.bg_g);
+    if (error.empty())
+      error = channel("bg_b", 0, text.bg_b);
+    if (!error.empty())
+      return tool_fail(id, error);
+    TimeboxProcess updated;
+    error = host.update_text(id_arg, text, &updated);
+    if (!error.empty())
+      return tool_fail(id, error);
+    return tool_ok(id, process_json(updated));
+  }
+
+  if (name == "timebox_patch_region") {
+    const int id_arg = args.isMember("process_id") && args["process_id"].isInt() ? args["process_id"].asInt() : 0;
+    if (id_arg == 0)
+      return tool_fail(id, "process_id is required");
+    if (!args.isMember("pixels_base64") || !args["pixels_base64"].isString())
+      return tool_fail(id, "pixels_base64 is required");
+    if (!args.isMember("w") || !args["w"].isInt() || !args.isMember("h") || !args["h"].isInt())
+      return tool_fail(id, "w and h are required");
+    std::vector<uint8_t> rgb;
+    std::string error;
+    if (!base64_decode(args["pixels_base64"].asString(), rgb, error))
+      return tool_fail(id, error);
+    TimeboxPatch patch;
+    patch.x = args.isMember("x") && args["x"].isInt() ? args["x"].asInt() : 0;
+    patch.y = args.isMember("y") && args["y"].isInt() ? args["y"].asInt() : 0;
+    patch.w = args["w"].asInt();
+    patch.h = args["h"].asInt();
+    patch.rgb = rgb.data();
+    patch.nbytes = rgb.size();
+    patch.frame_index = args.isMember("frame_index") && args["frame_index"].isInt() ? args["frame_index"].asInt() : -1;
+    TimeboxProcess updated;
+    error = host.patch_region(id_arg, patch, &updated);
+    if (!error.empty())
+      return tool_fail(id, error);
+    return tool_ok(id, process_json(updated));
+  }
+
+  if (name == "timebox_set_params") {
+    const int id_arg = args.isMember("process_id") && args["process_id"].isInt() ? args["process_id"].asInt() : 0;
+    if (id_arg == 0)
+      return tool_fail(id, "process_id is required");
+    TimeboxParams params;
+    if (args.isMember("speed_px_s") && !args["speed_px_s"].isNull()) {
+      if (!args["speed_px_s"].isNumeric())
+        return tool_fail(id, "speed_px_s must be a number");
+      params.has_speed = true;
+      params.speed_px_s = args["speed_px_s"].asDouble();
+    }
+    if (args.isMember("direction") && !args["direction"].isNull()) {
+      if (!args["direction"].isString())
+        return tool_fail(id, "direction must be left or right");
+      params.has_direction = true;
+      params.direction = args["direction"].asString();
+    }
+    if (args.isMember("loop") && !args["loop"].isNull()) {
+      if (!args["loop"].isBool())
+        return tool_fail(id, "loop must be a boolean");
+      params.has_loop = true;
+      params.loop = args["loop"].asBool();
+    }
+    if (args.isMember("fps") && !args["fps"].isNull()) {
+      if (!args["fps"].isNumeric())
+        return tool_fail(id, "fps must be a number");
+      params.has_fps = true;
+      params.fps = args["fps"].asDouble();
+    }
+    if (args.isMember("color") && !args["color"].isNull()) {
+      const Json::Value &color = args["color"];
+      if (!color.isObject())
+        return tool_fail(id, "color must be {r,g,b}");
+      auto channel = [&](const char *key, uint8_t &out) -> std::string {
+        if (!color.isMember(key)) {
+          out = 255;
+          return {};
+        }
+        if (!color[key].isInt())
+          return std::string(key) + " must be an integer";
+        const int n = color[key].asInt();
+        if (n < 0 || n > 255)
+          return std::string(key) + " must be 0..255";
+        out = static_cast<uint8_t>(n);
+        return {};
+      };
+      params.has_color = true;
+      std::string error = channel("r", params.r);
+      if (error.empty())
+        error = channel("g", params.g);
+      if (error.empty())
+        error = channel("b", params.b);
+      if (!error.empty())
+        return tool_fail(id, error);
+    }
+    TimeboxProcess updated;
+    const std::string error = host.set_params(id_arg, params, &updated);
+    if (!error.empty())
+      return tool_fail(id, error);
+    return tool_ok(id, process_json(updated));
   }
 
   if (name == "timebox_snapshot") {
