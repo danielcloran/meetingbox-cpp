@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Stop a TimeBox process by name.
+
+``timebox_stop ticker`` removes the indefinite tape and writes the feeder
+stop file so the feeder does not create it again.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import ticker_feeder
+
+if __name__ == "__main__":
+    raise SystemExit(ticker_feeder.stop_main(sys.argv[1:]))

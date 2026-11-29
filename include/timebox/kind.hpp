@@ -68,6 +68,9 @@ class ProcessKind {
   virtual const char *name() const = 0;
   virtual void advance(long long dt_ms) = 0;
   virtual bool finished() const = 0;
+  // No expiry. reap skips these even if finished() is true. They still
+  // occupy a slot until stop_process.
+  virtual bool indefinite() const { return false; }
   // Writes exactly kBytes. Black where this kind has no pixels yet.
   virtual void render(std::vector<uint8_t> &frame) const = 0;
 
@@ -113,10 +116,11 @@ class ProcessKind {
 
 // seconds < 0 selects the timer default. direction is "left" or "right"
 // (content motion). host_period_ms is the present/tick period; a sequence
-// will not play faster than that.
+// will not play faster than that. indefinite is only valid for tape: the
+// strip loops and finished() stays false until the process is stopped.
 std::unique_ptr<ProcessKind> create_process_kind(const std::string &kind, int seconds,
                                                 double speed_px_s, const std::string &direction,
                                                 bool loop, double fps, int host_period_ms,
-                                                std::string &error);
+                                                bool indefinite, std::string &error);
 
 #endif

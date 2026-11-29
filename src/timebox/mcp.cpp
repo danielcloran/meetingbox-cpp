@@ -153,6 +153,7 @@ Json::Value process_json(const TimeboxProcess &process) {
   value["remaining_ms"] = process.remaining_ms;
   value["frame_seq"] = static_cast<Json::UInt64>(process.frame_seq);
   value["done"] = process.done;
+  value["indefinite"] = process.indefinite;
   value["scroll_px"] = process.scroll_px;
   value["content_width"] = process.content_width;
   return value;
@@ -207,10 +208,13 @@ Json::Value tool_list() {
   start_props["focus"] = prop("boolean", "Show this process on the LEDs. Default true. Does not stop others.");
   start_props["speed_px_s"] = prop("number", "Tape scroll speed in pixels per second. Default 60. Ignored for other kinds.");
   start_props["direction"] = prop("string", "Tape direction: left (content moves left) or right. Default left.");
-  start_props["loop"] = prop("boolean", "Tape and sequence. true repeats. false plays once, then the slot is reaped. Default true.");
+  start_props["loop"] = prop("boolean", "Tape and sequence. true repeats. false plays once, then the slot is reaped. Default true. Ignored when indefinite is true.");
+  start_props["indefinite"] = prop(
+      "boolean",
+      "Tape only. true loops with no expiry: the reap path never removes it, and it still uses one of the 8 slots until timebox_stop. Default false.");
   start_props["fps"] = prop("number", "Sequence playback rate, capped at the 50 Hz host tick. Default 10.");
   add("timebox_start",
-      "Start a timer, paint, tape, or sequence process. At most 8 run at once. Finished timers, tapes, and sequences are dropped first so their slots can be reused; eight live processes still fail. focus defaults to true and does not stop other processes. Tape and sequence pixels arrive through timebox_upload.",
+      "Start a timer, paint, tape, or sequence process. At most 8 run at once. Finished timers, tapes, and sequences are dropped first so their slots can be reused; an indefinite tape is not finished and is not dropped. Eight live processes still fail. focus defaults to true and does not stop other processes. Tape and sequence pixels arrive through timebox_upload.",
       schema(std::move(start_props), {"kind", "name"}));
 
   Json::Value id_name;
@@ -372,6 +376,12 @@ Json::Value call_tool(TimeboxHost &host, const Json::Value &id, const Json::Valu
         return tool_fail(id, "loop must be a boolean");
       loop = args["loop"].asBool();
     }
+    bool indefinite = false;
+    if (args.isMember("indefinite") && !args["indefinite"].isNull()) {
+      if (!args["indefinite"].isBool())
+        return tool_fail(id, "indefinite must be a boolean");
+      indefinite = args["indefinite"].asBool();
+    }
     double fps = 10;
     if (args.isMember("fps") && !args["fps"].isNull()) {
       if (!args["fps"].isNumeric())
@@ -380,7 +390,7 @@ Json::Value call_tool(TimeboxHost &host, const Json::Value &id, const Json::Valu
     }
     TimeboxProcess created;
     const std::string error = host.start_process(args["kind"].asString(), args["name"].asString(), seconds,
-                                                 focus, &created, speed, direction, loop, fps);
+                                                 focus, &created, speed, direction, loop, fps, indefinite);
     if (!error.empty())
       return tool_fail(id, error);
     return tool_ok(id, process_json(created));

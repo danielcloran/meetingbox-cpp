@@ -22,10 +22,12 @@ class TimeboxStream;
 //
 // Every kind shares one tick. A timer, a tape that has scrolled off, or a
 // sequence that played once is removed on the tick that finishes it, which
-// frees its slot. If it was focused, focus clears and the last frame stays
-// on the LEDs until the next show or start. Paint and looping animation stay
-// until timebox_stop. Unfocused processes keep running until they finish or
-// are stopped.
+// frees its slot. An indefinite tape has no expiry: the reap path never
+// removes it, and it still occupies one of the eight slots until
+// timebox_stop. If a finished process was focused, focus clears and the last
+// frame stays on the LEDs until the next show or start. Paint stays until
+// timebox_stop. Unfocused processes keep running until they finish or are
+// stopped.
 
 struct TimeboxProcess {
   int id = 0;
@@ -36,6 +38,8 @@ struct TimeboxProcess {
   int remaining_ms = 0;
   uint64_t frame_seq = 0;
   bool done = false;
+  // Tape with no expiry. Stays until stop and still counts as a live slot.
+  bool indefinite = false;
   // Tape column at the left of the window. 0 for kinds that do not scroll.
   int scroll_px = 0;
   int content_width = 0;
@@ -92,12 +96,15 @@ class TimeboxHost {
 
   // seconds < 0 uses kDefaultTimerSeconds for a timer and is ignored otherwise.
   // speed, direction, and loop apply to tape. fps and loop apply to sequence.
-  // focus switches the LEDs and does not stop any other process.
+  // indefinite applies to tape only: no expiry, loops, and reap will not take
+  // the slot. focus switches the LEDs and does not stop any other process.
   // Finished processes are dropped before the name check and the slot allocation.
-  // Eight live processes still return "process table full (8)".
+  // Indefinite processes are not finished, so they are not dropped. Eight live
+  // processes, indefinite or not, still return "process table full (8)".
   std::string start_process(const std::string &kind, const std::string &name, int seconds, bool focus,
                             TimeboxProcess *created, double speed_px_s = 60.0,
-                            const std::string &direction = "left", bool loop = true, double fps = 10.0);
+                            const std::string &direction = "left", bool loop = true, double fps = 10.0,
+                            bool indefinite = false);
   std::string stop_process(int id, const std::string &name, TimeboxProcess *stopped);
   std::string show_process(int id, const std::string &name, TimeboxProcess *focused);
   // rgb is packed RGB888, kWidth * kHeight, no padding. Paint slots only.

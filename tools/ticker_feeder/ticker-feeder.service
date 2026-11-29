@@ -1,0 +1,20 @@
+[Unit]
+Description=TimeBox NYSE ticker feeder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/meetingbox
+Environment=SDL_VIDEODRIVER=dummy
+Environment=TIMEBOX_STREAM_PORT=7391
+Environment=TICKER_STOP_FILE=/run/timebox/ticker.stopped
+Environment=TICKER_STATUS_FILE=/run/timebox/ticker-status.json
+RuntimeDirectory=timebox
+ExecStart=/usr/bin/python3 /opt/meetingbox/tools/ticker_feeder/ticker_feeder.py --host-bin /opt/meetingbox/bazel-bin/src/timebox_mcp --interval 30 --stop-file /run/timebox/ticker.stopped --status-file /run/timebox/ticker-status.json
+ExecStop=/usr/bin/python3 /opt/meetingbox/tools/ticker_feeder/ticker_feeder.py stop --stream-port 7391 --stop-file /run/timebox/ticker.stopped
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

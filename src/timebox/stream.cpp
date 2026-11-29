@@ -54,6 +54,8 @@ Json::Value ok_process(const TimeboxProcess &process, bool complete = true) {
   value["frame_seq"] = static_cast<Json::UInt64>(process.frame_seq);
   value["scroll_px"] = process.scroll_px;
   value["content_width"] = process.content_width;
+  value["indefinite"] = process.indefinite;
+  value["done"] = process.done;
   value["complete"] = complete;
   return value;
 }
@@ -103,7 +105,7 @@ std::string handle_line(TimeboxHost &host, const std::string &line) {
     return dump(value);
   }
 
-  if (op == "status") {
+  if (op == "status" || op == "list") {
     const TimeboxStatus status = host.status();
     Json::Value value;
     value["ok"] = true;
@@ -113,6 +115,81 @@ std::string handle_line(TimeboxHost &host, const std::string &line) {
     value["capacity"] = status.capacity;
     value["present_count"] = static_cast<Json::UInt64>(status.present_count);
     value["present_running"] = status.present_running;
+    if (op == "list") {
+      value["processes"] = Json::Value(Json::arrayValue);
+      for (const auto &process : host.list_processes()) {
+        Json::Value item = ok_process(process);
+        value["processes"].append(std::move(item));
+      }
+    }
+    return dump(value);
+  }
+
+  if (op == "start") {
+    if (!root.isMember("kind") || !root["kind"].isString())
+      return dump(fail("kind must be timer, paint, tape, or sequence"));
+    if (!root.isMember("name") || !root["name"].isString())
+      return dump(fail("name is required"));
+    int seconds = -1;
+    if (root.isMember("seconds") && !root["seconds"].isNull()) {
+      if (!root["seconds"].isInt())
+        return dump(fail("seconds must be an integer"));
+      seconds = root["seconds"].asInt();
+    }
+    const bool focus = !(root.isMember("focus") && root["focus"].isBool()) || root["focus"].asBool();
+    double speed = 60;
+    if (root.isMember("speed_px_s") && !root["speed_px_s"].isNull()) {
+      if (!root["speed_px_s"].isNumeric())
+        return dump(fail("speed_px_s must be a number"));
+      speed = root["speed_px_s"].asDouble();
+    }
+    std::string direction = "left";
+    if (root.isMember("direction") && !root["direction"].isNull()) {
+      if (!root["direction"].isString())
+        return dump(fail("direction must be left or right"));
+      direction = root["direction"].asString();
+    }
+    bool loop = !(root.isMember("loop") && root["loop"].isBool()) || root["loop"].asBool();
+    double fps = 10;
+    if (root.isMember("fps") && !root["fps"].isNull()) {
+      if (!root["fps"].isNumeric())
+        return dump(fail("fps must be a number"));
+      fps = root["fps"].asDouble();
+    }
+    bool indefinite = root.isMember("indefinite") && root["indefinite"].isBool() && root["indefinite"].asBool();
+    TimeboxProcess created;
+    const std::string error =
+        host.start_process(root["kind"].asString(), root["name"].asString(), seconds, focus, &created, speed,
+                           direction, loop, fps, indefinite);
+    if (!error.empty())
+      return dump(fail(error));
+    return dump(ok_process(created));
+  }
+
+  if (op == "stop" || op == "snapshot") {
+    const int id = field_int(root, "process_id", field_int(root, "id", 0));
+    std::string name;
+    if (root.isMember("name") && root["name"].isString())
+      name = root["name"].asString();
+    if (op == "stop") {
+      TimeboxProcess stopped;
+      const std::string error = host.stop_process(id, name, &stopped);
+      if (!error.empty())
+        return dump(fail(error));
+      Json::Value value = ok_process(stopped);
+      value["stopped_id"] = stopped.id;
+      return dump(value);
+    }
+    std::vector<uint8_t> frame;
+    TimeboxProcess info;
+    const std::string error = host.snapshot(id, name, &frame, &info);
+    if (!error.empty())
+      return dump(fail(error));
+    Json::Value value = ok_process(info);
+    value["width"] = TimeboxHost::kWidth;
+    value["height"] = TimeboxHost::kHeight;
+    value["encoding"] = "rgb888";
+    value["frame_base64"] = timebox_base64_encode(frame.data(), frame.size());
     return dump(value);
   }
 

@@ -151,6 +151,7 @@ TimeboxProcess TimeboxHost::view_locked(const Slot &slot) const {
   view.remaining_ms = slot.proc ? slot.proc->remaining_ms() : 0;
   view.frame_seq = slot.frame_seq;
   view.done = slot.proc && slot.proc->finished();
+  view.indefinite = slot.proc && slot.proc->indefinite();
   view.scroll_px = slot.proc ? slot.proc->scroll_px() : 0;
   view.content_width = slot.proc ? slot.proc->content_width() : 0;
   return view;
@@ -160,7 +161,11 @@ std::vector<std::pair<std::string, int>> TimeboxHost::reap_done_locked() {
   std::vector<std::pair<std::string, int>> reaped;
   for (int i = 0; i < kCapacity; ++i) {
     Slot &slot = slots_[i];
-    if (!slot.alive || !slot.proc || !slot.proc->finished())
+    if (!slot.alive || !slot.proc)
+      continue;
+    // Indefinite tapes have no expiry. They keep the slot until stop_process
+    // and still count toward the eight-slot cap.
+    if (slot.proc->indefinite() || !slot.proc->finished())
       continue;
     if (focus_id_ == slot.id)
       focus_id_ = 0;
@@ -203,12 +208,13 @@ int TimeboxHost::index_locked(int id, const std::string &name, std::string &erro
 
 std::string TimeboxHost::start_process(const std::string &kind, const std::string &name, int seconds,
                                        bool focus, TimeboxProcess *created, double speed_px_s,
-                                       const std::string &direction, bool loop, double fps) {
+                                       const std::string &direction, bool loop, double fps,
+                                       bool indefinite) {
   std::string error;
   if (!valid_name(name, error))
     return error;
-  std::unique_ptr<ProcessKind> proc =
-      create_process_kind(kind, seconds, speed_px_s, direction, loop, fps, kPresentPeriodMs, error);
+  std::unique_ptr<ProcessKind> proc = create_process_kind(
+      kind, seconds, speed_px_s, direction, loop, fps, kPresentPeriodMs, indefinite, error);
   if (!proc)
     return error;
 
@@ -257,7 +263,7 @@ std::string TimeboxHost::start_process(const std::string &kind, const std::strin
   if (!start_error.empty())
     return start_error;
   std::cerr << "timebox: start " << kind << " " << name << " id=" << started_id
-            << (started_focused ? " focused" : "") << "\n";
+            << (started_focused ? " focused" : "") << (indefinite ? " indefinite" : "") << "\n";
   return {};
 }
 

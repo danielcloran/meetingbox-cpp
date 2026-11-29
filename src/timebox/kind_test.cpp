@@ -92,6 +92,35 @@ std::vector<uint8_t> column_strip(int width) {
 
 uint8_t frame_r(const std::vector<uint8_t> &frame, int x) { return frame[static_cast<size_t>(x) * 3]; }
 
+bool stream_call(int port, const std::string &line, Json::Value &ack) {
+  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0)
+    return false;
+  sockaddr_in addr;
+  std::memset(&addr, 0, sizeof addr);
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(static_cast<uint16_t>(port));
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (::connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) != 0) {
+    ::close(fd);
+    return false;
+  }
+  std::string payload = line;
+  if (payload.empty() || payload.back() != '\n')
+    payload.push_back('\n');
+  bool sent = ::send(fd, payload.data(), payload.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(payload.size());
+  std::string response;
+  char buf[4096];
+  while (sent && response.find('\n') == std::string::npos) {
+    const ssize_t n = ::recv(fd, buf, sizeof buf, 0);
+    if (n <= 0)
+      break;
+    response.append(buf, static_cast<size_t>(n));
+  }
+  ::close(fd);
+  return sent && parse_json(response, ack);
+}
+
 bool upload_all(TimeboxHost &host, int id, const std::vector<uint8_t> &bytes, int width) {
   bool complete = false;
   const std::string error =
@@ -699,18 +728,174 @@ void test_chunked_upload_and_stream() {
   host.shutdown();
 }
 
+void test_indefinite_tape_is_not_reaped() {
+  TimeboxHost host;
+  TimeboxProcess ticker;
+  expect(host.start_process("tape", "ticker", -1, true, &ticker, 50, "left", true, 10.0, true).empty(),
+         "start indefinite ticker");
+  expect(ticker.indefinite && !ticker.done, "a new ticker has no expiry");
+  expect(upload_all(host, ticker.id, column_strip(8), 8), "upload ticker");
+
+  TimeboxProcess timer;
+  expect(host.start_process("timer", "soon", 1, false, &timer).empty(), "start a timer beside the ticker");
+  for (int hour = 0; hour < 24 * 30; ++hour)
+    host.advance_timers(3600LL * 1000);
+  host.advance_timers(1000);
+
+  bool found = false;
+  for (const auto &process : host.list_processes()) {
+    expect(process.name != "soon", "the one-second timer is reaped during the long run");
+    if (process.name != "ticker")
+      continue;
+    found = true;
+    expect(process.id == ticker.id, "indefinite ticker keeps its id");
+    expect(process.indefinite && !process.done, "indefinite ticker is not done after 30 days");
+    expect(process.scroll_px == 2, "30 days plus one second at 50 px/s wraps to column 2");
+  }
+  expect(found, "30 days does not reap an indefinite tape");
+  expect(host.status().process_count == 1, "only the ticker remains");
+
+  host.advance_timers(10LL * 24 * 3600 * 1000);
+  found = false;
+  for (const auto &process : host.list_processes()) {
+    if (process.name == "ticker") {
+      found = true;
+      expect(process.scroll_px == 2, "a multi-day tick is clamped and still wraps");
+    }
+  }
+  expect(found, "a tick longer than a day does not reap an indefinite tape");
+
+  TimeboxParams once;
+  once.has_loop = true;
+  once.loop = false;
+  const std::string rejected = host.set_params(ticker.id, once, nullptr);
+  expect(rejected.find("no expiry") != std::string::npos, "cannot arm expiry on an indefinite tape");
+  host.advance_timers(24LL * 3600 * 1000);
+  expect(host.list_processes().size() == 1, "a rejected loop change does not reap the ticker");
+
+  for (int i = 0; i < 7; ++i) {
+    const std::string name = "hold" + std::to_string(i);
+    expect(host.start_process("tape", name, -1, false, nullptr, 0, "left", true, 10.0, true).empty(),
+           "indefinite tape fills a slot: " + name);
+  }
+  expect(host.status().process_count == 8, "eight indefinite tapes fill the table");
+  expect(host.start_process("paint", "extra", -1, false, nullptr) == "process table full (8)",
+         "indefinite tapes count against the 8 slots");
+
+  TimeboxProcess stopped;
+  expect(host.stop_process(0, "ticker", &stopped).empty(), "timebox_stop ticker by name");
+  expect(stopped.id == ticker.id && stopped.name == "ticker", "stop by name returns the ticker");
+  expect(host.status().process_count == 7, "stop frees one slot");
+  expect(host.stop_process(0, "ticker", nullptr).find("no such") != std::string::npos, "ticker stays gone");
+
+  expect(host.start_process("timer", "blink", 1, false, nullptr).empty(), "reuse the freed slot");
+  expect(host.status().process_count == 8, "the table is full again");
+  expect(host.start_process("tape", "ninth", -1, false, nullptr, 0, "left", true, 10.0, true) ==
+             "process table full (8)",
+         "a full table of indefinite tapes still rejects a start");
+  host.advance_timers(1000);
+  int indefinite_left = 0;
+  for (const auto &process : host.list_processes()) {
+    expect(process.indefinite, "reap leaves indefinite tapes");
+    expect(process.name != "ticker" && process.name != "blink", "stop and reap both stay gone");
+    ++indefinite_left;
+  }
+  expect(indefinite_left == 7, "seven indefinite tapes survived the reap");
+
+  TimeboxProcess mortal;
+  expect(host.start_process("tape", "mortal", -1, false, &mortal, 1000, "left", true).empty(),
+         "start a looping tape that is not indefinite");
+  expect(!mortal.indefinite, "loop alone is not indefinite");
+  expect(upload_all(host, mortal.id, column_strip(4), 4), "upload mortal tape");
+  TimeboxParams arm;
+  arm.has_loop = true;
+  arm.loop = false;
+  expect(host.set_params(mortal.id, arm, nullptr).empty(), "a normal tape can be set to play once");
+  host.advance_timers(4);
+  bool mortal_found = false;
+  for (const auto &process : host.list_processes()) {
+    if (process.name == "mortal")
+      mortal_found = true;
+  }
+  expect(!mortal_found, "a tape that is not indefinite is reaped when it finishes");
+  expect(host.status().process_count == 7, "reaping that tape leaves the indefinite ones");
+}
+
+void test_indefinite_stop_by_name_on_mcp_and_stream() {
+  TimeboxHost host;
+  Json::Value bad;
+  bad["kind"] = "timer";
+  bad["name"] = "nope";
+  bad["seconds"] = 1;
+  bad["indefinite"] = true;
+  ToolResult rejected = call_tool(host, "timebox_start", bad);
+  expect(rejected.is_error && rejected.error.find("indefinite") != std::string::npos,
+         "a timer cannot be indefinite: " + rejected.error);
+
+  Json::Value args;
+  args["kind"] = "tape";
+  args["name"] = "ticker";
+  args["indefinite"] = true;
+  args["loop"] = false;
+  args["speed_px_s"] = 0;
+  ToolResult started = call_tool(host, "timebox_start", args);
+  expect(!started.is_error, "mcp start indefinite ticker: " + started.error);
+  expect(started.payload["indefinite"].asBool(), "mcp reports indefinite");
+  expect(started.payload["name"].asString() == "ticker", "mcp name is ticker");
+  Json::Value stop_args;
+  stop_args["name"] = "ticker";
+  ToolResult stopped = call_tool(host, "timebox_stop", stop_args);
+  expect(!stopped.is_error, "mcp timebox_stop ticker: " + stopped.error);
+  expect(stopped.payload["name"].asString() == "ticker", "mcp stop returns the name");
+  expect(host.list_processes().empty(), "mcp stop by name removes the ticker");
+
+  TimeboxProcess stream_ticker;
+  expect(host.start_process("tape", "ticker", -1, true, &stream_ticker, 0, "left", false, 10.0, true).empty(),
+         "start ticker for the stream");
+  expect(stream_ticker.indefinite, "stream ticker is indefinite");
+  host.start(false, false, 0);
+  const int port = host.stream_port();
+  expect(port > 0, "stream picked a port");
+  Json::Value listed;
+  expect(stream_call(port, "{\"op\":\"list\"}", listed) && listed["ok"].asBool(), "stream list");
+  expect(listed["process_count"].asInt() == 1, "one process on the stream");
+  bool saw = false;
+  const Json::Value &processes = listed["processes"];
+  for (Json::ArrayIndex i = 0; i < processes.size(); ++i) {
+    const Json::Value &item = processes[i];
+    if (item["name"].asString() == "ticker") {
+      saw = true;
+      expect(item["indefinite"].asBool(), "stream list says indefinite");
+      expect(item["id"].asInt() == stream_ticker.id, "stream list keeps the id");
+    }
+  }
+  expect(saw, "stream list includes ticker");
+  Json::Value ack;
+  expect(stream_call(port, "{\"op\":\"stop\",\"name\":\"ticker\"}", ack) && ack["ok"].asBool(),
+         "stream stop by name: " + dump(ack));
+  expect(ack["stopped_id"].asInt() == stream_ticker.id, "stream stop returns the ticker id");
+  expect(host.list_processes().empty(), "stream timebox_stop ticker removes it");
+  Json::Value again;
+  expect(stream_call(port, "{\"op\":\"stop\",\"name\":\"ticker\"}", again) && again["ok"].isBool() &&
+             !again["ok"].asBool(),
+         "a second stop does not invent a process");
+  host.shutdown();
+}
+
 }  // namespace
 
 int run_kind_tests() {
   test_tape_offset_matches_speed_times_dt();
   test_tape_wraps_and_loops();
   test_tape_once_reaps_without_touching_paint();
+  test_indefinite_tape_is_not_reaped();
+  test_indefinite_stop_by_name_on_mcp_and_stream();
   test_sequence_timing_and_host_rate_cap();
   test_sequence_once_reaps_and_frees_the_table();
   test_live_update_text_patch_and_params();
   test_glyph_box_matches_full_render();
   test_chunked_upload_and_stream();
   if (g_failures == 0)
-    std::cout << "PASS tape offset, wrap, sequence timing, reap, live update, stream\n";
+    std::cout << "PASS tape offset, wrap, indefinite, sequence timing, reap, live update, stream\n";
   return g_failures;
 }
