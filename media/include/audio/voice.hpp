@@ -16,7 +16,14 @@ struct Paths {
   std::string embedding;
   std::string classifier;
   std::string whisper;
+  std::string tflite;
+  std::string tflite_json;
+  std::string tflite_so;
 };
+
+// microwakeword when the fixture accepts match openWakeWord. Override with
+// --wake=openwakeword.
+const char *default_wake_engine();
 
 struct Result {
   std::string mic = "file";
@@ -33,10 +40,12 @@ struct Result {
 // 16 kHz mono PCM WAV. Empty string on success.
 std::string read_wav_s16(const std::string &path, std::vector<int16_t> &samples);
 
-// Real openWakeWord hey_jarvis model, then whisper.cpp tiny on the audio
-// after the hit. No injected wake word.
-Result run_pcm(const int16_t *samples, size_t n, const Paths &paths);
-Result run_wav(const std::string &path, const Paths &paths);
+// Wake word, then whisper.cpp tiny on the audio after the hit.
+// engine is "microwakeword", "openwakeword", or empty for the default.
+// No injected wake word.
+Result run_pcm(const int16_t *samples, size_t n, const Paths &paths,
+               const std::string &engine = "");
+Result run_wav(const std::string &path, const Paths &paths, const std::string &engine = "");
 
 std::string parse_command(const std::string &transcript);
 

@@ -119,6 +119,37 @@ cc_binary(
     deps = ["//media:voice"],
 )
 
+cc_binary(
+    name = "wake_bench",
+    srcs = ["wake_bench.cpp"],
+    copts = ["-std=c++17"],
+    data = [
+        "//media:voice_fixtures",
+        "@openwakeword//:models",
+    ] + select({
+        "@platforms//cpu:aarch64": ["@microwakeword_arm64//:hey_jarvis"],
+        "//conditions:default": ["@microwakeword_x64//:hey_jarvis"],
+    }),
+    linkopts = ["-pthread"],
+    deps = ["//media:voice_wake"],
+)
+
+cc_test(
+    name = "wake_engines_test",
+    size = "medium",
+    srcs = ["wake_bench.cpp"],
+    copts = ["-std=c++17"],
+    data = [
+        "//media:voice_fixtures",
+        "@openwakeword//:models",
+    ] + select({
+        "@platforms//cpu:aarch64": ["@microwakeword_arm64//:hey_jarvis"],
+        "//conditions:default": ["@microwakeword_x64//:hey_jarvis"],
+    }),
+    linkopts = ["-pthread"],
+    deps = ["//media:voice_wake"],
+)
+
 cc_test(
     name = "voice_path_test",
     size = "medium",

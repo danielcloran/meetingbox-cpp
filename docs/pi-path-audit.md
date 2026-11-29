@@ -20,7 +20,7 @@ This page is blunt. A symbol that exists and is not linked is not "the Pi path."
 | --- | --- | --- |
 | File driver | `voice::read_wav_s16` in `media/src/audio/wav_file.cpp`, flag `--mic=file:` in `src/voice_path_main.cpp` | Real. 16 kHz mono s16 WAV only. |
 | SDL capture | `audio::initialize` in `media/src/audio/audio.cpp` lines 81-112, `SDL_OpenAudioDevice(NULL, ...)` | Real for `//src:meetingbox`. Not selected by `--mic=file`. |
-| ALSA | not in the binary | Missing. The checklist uses `arecord` and then `--mic=file`. |
+| ALSA | `scripts/odas_launch.sh` plus `arecord` on `meetingbox_voice` | The voice binary still takes a WAV. The launcher shares the 6-channel device. |
 | Bazel `mic=` select | none | There is no `config_setting` for the microphone. The flag is runtime. |
 
 ## Wake word
@@ -31,7 +31,7 @@ Porcupine was three unused files: `Meeting-Box_en_mac_v2_2_0.ppn`, `Meeting-Box_
 
 The voice path loads the openWakeWord graphs in `HeyJarvisDetector` (`media/src/audio/openwakeword.cpp`). The wake phrase is the pretrained **hey jarvis**, not "meeting box". A custom "hey meetingbox" model was not trained. Hit times on the fixture match the reference Python library (clean Guy clip at 1.04 s, 10 dB noise clip at 0.96 s).
 
-microWakeWord `hey_jarvis.tflite` (Apache-2.0, 52 KB) scored the same accepts on this fixture and used less CPU. It is not the linked engine. Its audio frontend is a separate TFLite Micro port; this binary runs the ONNX graphs instead. See `docs/audio-stack-benchmark.md`.
+microWakeWord `hey_jarvis.tflite` (Apache-2.0, 52 KB) is the default wake engine. On the original ten clips it matches openWakeWord: 5/5 true accept, 0/5 false accept. Four harder negatives (hey travis, hey jarred, two meeting-chatter lines) are 0/4 for microWakeWord. The C++ openWakeWord path still accepts hey jarred, so `--wake=openwakeword` remains selectable and is not the default. The frontend is the TFLite Micro frontend from pymicro-features 2.0.2. The runtime is `libtensorflowlite_c.so` from the pymicro-wakeword 2.5.0 wheel for the host CPU. See `docs/audio-stack-benchmark.md`.
 
 ## Speech to text
 
@@ -71,4 +71,24 @@ PR #7 (`cursor/hub75-present-select-a2fd`) is a different, unmerged select. This
 
 ## What the host test actually ran
 
-`//src:voice_path_test` feeds `media/testdata/audio/hey_jarvis_start_timer_guy.wav` and `hey_jarvis_show_red_jenny.wav` through `HeyJarvisDetector` and whisper.cpp. It expects `start_timer` and `show_red`, and it expects `no_wake_hey_google_jenny.wav` not to wake. The wake stage is not injected.
+`//src:voice_path_test` feeds `media/testdata/audio/hey_jarvis_start_timer_guy.wav` and `hey_jarvis_show_red_jenny.wav` through the default wake engine and whisper.cpp. It expects `start_timer` and `show_red`, and it expects `no_wake_hey_google_jenny.wav` not to wake. The same start-timer clip is also run with `--wake=openwakeword`. The wake stage is not injected. `//src:wake_engines_test` scans the whole manifest, including the four harder negatives.
+
+## ODAS and the shared microphone
+
+`@odas//:odaslive` is introlab ODAS at `004cb824`, fetched by `http_archive` and built with the system cmake (`third_party/odas.BUILD`). The build is not sandboxed so pkg-config can see fftw3f, alsa, libconfig, and libpulse. `third_party/odas_json_sprintf.patch` rewrites the JSON sinks. On glibc, `sprintf(buf, "%s...", buf)` is undefined and the SST objects were arriving as a single `}`.
+
+`config/odas/respeaker_usb_4_mic_array.cfg` is the byte-identical file from `danielcloran/64x64_TimeBox` and `danielcloran/TimeBox_Xcode` (git blob `024f89a37ddef7b68641570539686d7564831f75`). It is the reference. `scripts/odas_launch.sh` does not exec it. The launched config replaces the raw interface:
+
+- Live: `type = "soundcard_name"`, device `meetingbox_respeaker`. The card number is parsed from `arecord -l` (a line matching ReSpeaker or SEEED) and written only into the generated ALSA config. The ODAS file is checked so it does not contain `card =`.
+- Replay: `type = "file"` and a 6-channel raw path.
+
+SST stays on `127.0.0.1:9002`. Separated audio stays on `127.0.0.1:9001`. `deploy/systemd/meetingbox-odas.service` runs the launcher.
+
+The ReSpeaker 6-channel device is exclusive if opened as `hw:N,0`. ODAS would take it and the wake word would have nothing to read. The launcher publishes two pcms on one `dsnoop` slave:
+
+- `meetingbox_respeaker` is all 6 channels. ODAS maps channels 2..5 (1-based), which are the four raw mics.
+- `meetingbox_voice` routes channel 0, the array's processed ASR channel, into `arecord` and then `voice_path --mic=file:`.
+
+ODAS separated/postfiltered audio is not the wake-word input. Separated audio is one channel per tracked source and is quiet until a track exists, so the phrase that starts the turn would be missed. Channel 0 is the channel Seeed documents for ASR. `scripts/pi_bringup.sh` records that channel.
+
+The file replay (`tools/odas_replay/replay_sst.py`) synthesizes four speakers at the centres of the four walls, with a little uncorrelated sensor noise. Without that noise the SSL energy is about 1, and the reference tracker's active Gaussian (mean 0.4) does not birth a source. With it, odaslive's SST on :9002 lands within 16 columns of each aimed wall, and the talker heatmap lights that wall. The centre panel (the lid) stays dark.

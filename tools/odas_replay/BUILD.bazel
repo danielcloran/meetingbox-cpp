@@ -1,0 +1,12 @@
+sh_test(
+    name = "odas_replay_test",
+    size = "medium",
+    srcs = ["run_replay.sh"],
+    data = [
+        "replay_sst.py",
+        "//scripts:odas_launch",
+        "//src:timebox_mcp",
+        "@odas//:odaslive",
+    ],
+    tags = ["exclusive"],
+)

@@ -1,130 +1,130 @@
 # Seattle checklist
 
-Run this on the Raspberry Pi, from a checkout of this branch. Each stage prints a line. If that line is missing, stop. The earlier stage is the one that broke.
-
-Build once:
+One command, from a checkout of this branch:
 
 ```bash
-bazel build --config=pi //src:pi_meetingbox //src:voice_path
+scripts/pi_bringup.sh
 ```
 
-`--config=pi` on the Pi uses the Pi's gcc and selects the HUB75 driver (`--//media:matrix_driver=hub75`). Binaries land in `bazel-bin/src/`.
-
-The wake phrase is **hey jarvis** (openWakeWord `hey_jarvis_v0.1`). Porcupine is not in the tree. Lex is not in the tree.
-
-## 1. See the microphone
+On a machine with no ReSpeaker and no panel, including CI:
 
 ```bash
-arecord -l
+scripts/pi_bringup.sh --dry-run
 ```
 
-Expected: a card list. Note `card N` and `device D`. A USB mic is often card 1. There is no device number in this repo.
+`--host` is the same as `--dry-run`. The script is idempotent. Each stage prints `PASS <stage>` or `FAIL <stage>` and a `hint:` line, then stops. The stage names are `deps_build`, `alsa_respeaker`, `hub75_pattern`, `wake_live`, `stt`, `wake_stt_panel`, `odas_heatmap`.
 
-If this prints `no soundcards found`, stop. Nothing later can hear you.
+The wake phrase is **hey jarvis**. The default engine is microWakeWord. `--wake=openwakeword` selects the ONNX graphs. Porcupine is not in the tree. Lex is not in the tree.
 
-## 2. Record and play three seconds
+## deps_build
 
-```bash
-arecord -D plughw:N,D -f S16_LE -r 16000 -c 1 -d 3 /tmp/mic.wav
-aplay /tmp/mic.wav
-```
+Host / `--dry-run` builds `//src:voice_path`, `//src:timebox_mcp`, `//src:wake_bench`, and `@odas//:odaslive`.
 
-Expected: `arecord` ends after about three seconds, the file is non-empty (`ls -l /tmp/mic.wav`), and `aplay` plays your voice. The format must stay `S16_LE`, 16000 Hz, 1 channel. `voice_path` rejects anything else.
-
-If the recording is silent, fix the card number before touching the binary.
-
-## 3. File driver
-
-```bash
-bazel-bin/src/voice_path --mic=file:/tmp/mic.wav
-```
-
-Expected, on stderr:
-
-```text
-mic=file path=/tmp/mic.wav samples=<non-zero>
-```
-
-Then either `wake=hit` or `wake=miss`. A miss on a random three seconds is normal if you did not say "hey jarvis". The `mic=file` line means this stage worked.
-
-`--mic=alsa` is not implemented. Capture with `arecord`, then pass the file.
-
-## 4. Wake word alone
-
-Say only the wake phrase into a new file, or use the fixture:
-
-```bash
-arecord -D plughw:N,D -f S16_LE -r 16000 -c 1 -d 3 /tmp/wake.wav
-# say: hey jarvis
-bazel-bin/src/voice_path --mic=file:/tmp/wake.wav
-```
+On the Pi the same stage is `bazel build --config=pi` of `//src:pi_meetingbox`, `//src:voice_path`, `//src:timebox_mcp`, and `@odas//:odaslive`. That uses the Pi's gcc. ODAS needs `libfftw3-dev`, `libconfig-dev`, `libasound2-dev`, `libpulse-dev`, `cmake`, `pkg-config`, and `patchelf`.
 
 Expected:
 
 ```text
-wake=hit engine=openwakeword-hey_jarvis_v0.1 phrase="hey jarvis" t_s=<seconds>
+PASS deps_build
 ```
 
-`t_s` is the 80 ms frame where the score crossed 0.5. A clip with no "hey jarvis" must print `wake=miss` and must not print a command.
+## alsa_respeaker
 
-The committed clip `media/testdata/audio/hey_jarvis_start_timer_guy.wav` hits at `t_s=1.04` on the host. The Pi should hit the same file; the timestamp can differ by one frame.
+On the Pi, `arecord -l` must list a ReSpeaker or SEEED card. The script does not use card 1 from the reference cfg. It writes a dsnoop device and records 3 seconds from `meetingbox_voice` (channel 0). The capture RMS must be at least 50.
 
-## 5. Speech to text alone
+Expected:
 
-Use a clip that is the command after the wake, or the same fixture. The binary always runs whisper.cpp tiny `q8_0` on the audio after the hit. Expected for the fixture:
+```text
+alsa_card=<n> pcm=meetingbox_respeaker voice=meetingbox_voice
+capture_rms=<above 50>
+PASS alsa_respeaker
+```
+
+`--dry-run` feeds a fake `arecord -l` line (`card 2: seeed4mic`) and checks the generated ODAS config has `meetingbox_respeaker` and does not contain `card =`. It also checks the fixture WAV is 16 kHz mono and not silent.
+
+Expected:
+
+```text
+host_fixture_rms=<above 200>
+PASS alsa_respeaker
+```
+
+## hub75_pattern
+
+The script reads `media/src/graphics/rpi/renderer.cpp` and requires the existing assignments: `regular`, `FM6126A`, chain 2, parallel 3, `BGR`, `gpio_slowdown` 4. Face order is Left, Front, Top, Right, Back. Talker calibration stays `mic_flip` true and `face_offset` 64.
+
+Expected on every machine:
+
+```text
+face_order=Left,Front,Top,Right,Back mic_flip=true face_offset=64 colour_order=BGR gpio_slowdown=4 chain=2 parallel=3
+```
+
+On the Pi it then runs `pi_meetingbox --present=pattern`. The log must contain `panel_type=FM6126A` and `gpio_slowdown=4`. The five panels show the test colours: left red, front green, top blue, right yellow, back magenta.
+
+`--dry-run` does not open `/dev/mem`.
+
+Expected:
+
+```text
+PASS hub75_pattern
+```
+
+## wake_live
+
+On the Pi, say **hey jarvis** during a 4 second capture from `meetingbox_voice`. The script runs `voice_path --mic=file:` on that WAV.
+
+`--dry-run` uses `media/testdata/audio/hey_jarvis_start_timer_guy.wav`.
+
+Expected:
+
+```text
+wake=hit engine=microwakeword-hey_jarvis phrase="hey jarvis" t_s=<seconds>
+PASS wake_live
+```
+
+## stt
+
+Same log. whisper.cpp tiny `q8_0` runs on the audio after the hit.
+
+Expected:
 
 ```text
 stt=whisper.cpp model=tiny-q8_0 transcript="Start timer." command=start_timer
+PASS stt
 ```
 
-If you see `wake=hit` and no `stt=` line, whisper failed to load the model from the runfiles. Rebuild `//src:voice_path` so `ggml-tiny-q8_0.bin` is in the runfiles. Do not point this at Amazon Lex.
+A Pi recording can phrase the command differently. The `stt=` line is the stage. The next stage checks that it mapped to a command.
 
-## 6. Command
+## wake_stt_panel
 
-The same `command=` field is the dispatch. `start_timer` paints the meeting timer (blue walls, spiral lid). `show_red` paints the front panel red. `stop` leaves the strip dim.
+`--dry-run` runs the fixture with `--frames` and expects `command=start_timer` plus `command.ppm`. It also runs `--wake=openwakeword` and expects `engine=openwakeword-hey_jarvis_v0.1`.
 
-On the Pi the binary also opens the matrix (`present=hub75`) and, if the device opened, blits that frame. If you only wanted the text, the `command=` line is the stage. A wrong word (`show read` instead of `show red`) means STT, not the painter.
+On the Pi the `command=` from the live capture must be `start_timer`, `show_red`, `show_green`, or `stop`.
 
-## 7. HUB75 pattern
-
-This is the only stage that drives the panels. It does not use the microphone.
-
-```bash
-sudo bazel-bin/src/pi_meetingbox --present=pattern
-```
-
-Expected, before any pixel data:
+Expected:
 
 ```text
-present=hub75 driver=rpi-rgb-led-matrix mode=pattern
-present=hub75 driver=rpi-rgb-led-matrix hardware_mapping=regular panel_type=FM6126A rows=64 cols=64 chain_length=2 parallel=3 led_rgb_sequence=BGR pwm_lsb_nanoseconds=50 show_refresh_rate=true gpio_slowdown=4
-hub75_device=open
-hub75_pattern=FM6126A chain=2 parallel=3
+PASS wake_stt_panel
 ```
 
-The five panels show the test colours for about eight seconds: left red, front green, top blue, right yellow, back magenta.
+## odas_heatmap
 
-`hub75_device=closed` or `Failed to create RGBMatrix canvas` means the driver ran and the device did not open. Check `sudo`, `/dev/mem` or `/dev/gpiomem`, and that no other process owns the GPIO. Do not fall back to ws281x.
+`tools/odas_replay/replay_sst.py` synthesizes a 6-channel file, runs `odaslive` with that file as the raw source, and requires SST JSON on `127.0.0.1:9002` and separated audio on `127.0.0.1:9001`. Four speakers are aimed at the centres of the left, front, right, and back walls. Each track has to land within 16 columns of that centre. The talker heatmap then lights that wall. The lid stays dark.
 
-`--present=check` prints `mode=check` and `hub75_device=closed` and does not touch the panel. That is the CI command, not the hardware test.
+Expected:
 
-## 8. Full path
-
-```bash
-arecord -D plughw:N,D -f S16_LE -r 16000 -c 1 -d 4 /tmp/cmd.wav
-# say: hey jarvis. start timer.
-sudo bazel-bin/src/voice_path --mic=file:/tmp/cmd.wav
+```text
+ok column face=left expect=32 mode=<near 32>
+ok column face=front expect=96 mode=<near 96>
+ok column face=right expect=160 mode=<near 160>
+ok column face=back expect=224 mode=<near 224>
+PASS odas_sst frames=<many> sep_bytes=<nonzero>
+ok heatmap face=left
+ok heatmap face=front
+ok heatmap face=right
+ok heatmap face=back
+PASS odas_heatmap
+PASS pi_bringup
 ```
 
-Expected, in order: `mic=file`, `present=hub75` with `panel_type=FM6126A` and `chain_length=2` and `parallel=3`, `wake=hit`, `transcript="Start timer."` (or a close whisper line that still contains start and timer), `command=start_timer`, `hub75_device=open`, `hub75_blit=command`. The panels show the meeting timer.
-
-| Missing line | Stage that broke |
-| --- | --- |
-| no `arecord -l` card | mic hardware |
-| silent wav | card number or the mic |
-| no `mic=file` | voice_path binary or the wav format |
-| `wake=miss` on a clear "hey jarvis" | wake model or the recording level |
-| `wake=hit` and an empty transcript | whisper model runfiles |
-| transcript without start/timer | speech to text, not the painter |
-| `command=start_timer` and `hub75_device=closed` | panel device, not audio |
-| colours wrong, chain wrong | cabling or a binary that is not this `--config=pi` build |
+Nothing here is a live room. The directions are a synthetic array with a little sensor noise, replayed through the real `odaslive`.

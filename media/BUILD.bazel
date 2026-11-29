@@ -151,34 +151,58 @@ cc_library(
 
 filegroup(
     name = "voice_fixtures",
-    srcs = glob(["testdata/audio/*.wav"]),
+    srcs = glob([
+        "testdata/audio/*.wav",
+        "testdata/audio/manifest.json",
+    ]),
 )
 
 # openWakeWord hey_jarvis + whisper.cpp tiny. Host and native Pi.
 # Not part of the x86_64 -> aarch64 cross link (whisper.cpp is built for the
 # machine that fetches it).
+# Wake engines only. The arm64 bench links this without whisper.cpp.
+cc_library(
+    name = "voice_wake",
+    srcs = [
+        "src/audio/microwakeword.cpp",
+        "src/audio/openwakeword.cpp",
+        "src/audio/runfiles.cpp",
+        "src/audio/wav_file.cpp",
+    ],
+    hdrs = glob(["include/audio/**/*.hpp"]),
+    strip_include_prefix = "include",
+    copts = ["-std=c++17"],
+    linkopts = ["-pthread", "-ldl"],
+    data = [
+        ":voice_fixtures",
+        "@openwakeword//:models",
+    ] + select({
+        "@platforms//cpu:aarch64": ["@microwakeword_arm64//:hey_jarvis"],
+        "//conditions:default": ["@microwakeword_x64//:hey_jarvis"],
+    }),
+    deps = [
+        "@onnxruntime//:onnxruntime",
+        "@pymicro_features//:frontend",
+    ],
+)
+
 cc_library(
     name = "voice",
     srcs = [
         "src/audio/command.cpp",
-        "src/audio/openwakeword.cpp",
-        "src/audio/runfiles.cpp",
         "src/audio/stt_whisper.cpp",
         "src/audio/voice.cpp",
-        "src/audio/wav_file.cpp",
     ],
     hdrs = glob(["include/audio/**/*.hpp"]),
     strip_include_prefix = "include",
     copts = ["-std=c++17"],
     linkopts = ["-pthread"],
     data = [
-        ":voice_fixtures",
-        "@openwakeword//:models",
         "@whisper_tiny_q8//file:file",
     ],
     deps = [
         ":graphics",
-        "@onnxruntime//:onnxruntime",
+        ":voice_wake",
         "@whisper_cpp//:whisper",
     ],
 )

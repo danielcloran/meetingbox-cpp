@@ -119,8 +119,42 @@ jobs:
           python3 tools/audio_bench/bench.py --engine sherpa | tee "$RUNNER_TEMP/bench/sherpa.json"
           python3 tools/audio_bench/bench.py --engine whisper --whisper-model "$HOME/models/ggml-tiny-q8_0.bin" | tee "$RUNNER_TEMP/bench/whisper-tiny.json"
           python3 tools/audio_bench/bench.py --engine whisper --whisper-model "$HOME/models/ggml-base-q8_0.bin" | tee "$RUNNER_TEMP/bench/whisper-base.json"
+      - name: C++ wake engines on this arm64 runner
+        uses: bazel-contrib/setup-bazel@0.19.1
+        with:
+          bazelisk-version: "1.28.1"
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}-arm-wake
+          repository-cache: true
+          cache-save: ${{ github.event_name != 'pull_request' }}
+      - name: Measure the linked wake engines
+        run: |
+          set -euo pipefail
+          bazel build //src:wake_bench
+          bazel-bin/src/wake_bench | tee "$RUNNER_TEMP/bench/wake_bench.json"
+          /usr/bin/time -v bazel-bin/src/wake_bench >/dev/null 2> "$RUNNER_TEMP/bench/wake_bench.time" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: audio-bench-arm64
           path: ${{ runner.temp }}/bench
+
+  host-bringup:
+    name: Host bring-up dry run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: ODAS libraries
+        run: sudo apt-get update && sudo apt-get install -y gcc g++ cmake pkg-config libfftw3-dev libconfig-dev libasound2-dev libpulse-dev patchelf
+      - uses: bazel-contrib/setup-bazel@0.19.1
+        with:
+          bazelisk-version: "1.28.1"
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}-bringup
+          repository-cache: true
+          cache-save: ${{ github.event_name != 'pull_request' }}
+      - name: Wake engines and ODAS replay
+        run: bazel test //src:voice_path_test //src:wake_engines_test //tools/odas_replay:odas_replay_test --test_output=errors
+      - name: scripts/pi_bringup.sh --dry-run
+        run: scripts/pi_bringup.sh --dry-run

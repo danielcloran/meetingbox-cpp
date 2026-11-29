@@ -76,7 +76,7 @@ The stop file defaults to `~/.local/state/meetingbox/ticker.stopped`. The unit u
 
 ## Talker tracker
 
-`talker` is who is talking where, from directional audio. The 2020 process (`talkerTrackerProcess.cc` in `64x64_TimeBox` at `a227de74`, and the later `TimeBox_Xcode` copy with `WIDTH` 256) listened to ODAS. This host does the same job on the 320×64 frame. It does not start `odaslive` and it does not open the microphone. Something else connects to `127.0.0.1:9002` and writes SST JSON. That port is the SST socket in `respeaker_usb_4_mic_array.cfg` (separated audio on 9001 is not read here).
+`talker` is who is talking where, from directional audio. The 2020 process (`talkerTrackerProcess.cc` in `64x64_TimeBox` at `a227de74`, and the later `TimeBox_Xcode` copy with `WIDTH` 256) listened to ODAS. This host does the same job on the 320×64 frame. `scripts/odas_launch.sh` starts `odaslive` for the ReSpeaker (card from `arecord -l`, SST JSON to `127.0.0.1:9002`, separated audio to `9001`). The talker reads that socket. It does not open the microphone itself.
 
 ODAS writes JSON objects back to back, and one `read` can split an object. The parser keeps the tail until the braces balance. A source with `id` 0 is an empty slot and is ignored. The others use `atan2(y, x)`, the same integer-degree truncation as 2020, and land on 256 columns around the four walls. Left is strip x 0..63, Front 64..127, Right 192..255, Back 256..319. The lid, strip x 128..191, stays black.
 

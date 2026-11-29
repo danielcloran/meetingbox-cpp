@@ -1,4 +1,7 @@
 exports_files([
+    "microfrontend.BUILD",
+    "odas.BUILD",
+    "odas_json_sprintf.patch",
     "onnxruntime.BUILD",
     "pocketsphinx.BUILD",
     "rgbmatrix.BUILD",

@@ -1,0 +1,165 @@
+--- a/src/sink/snk_tracks.c	2026-10-26 12:18:43.000000000 +0000
++++ b/src/sink/snk_tracks.c	2026-11-29 23:19:12.227042560 +0000
+@@ -342,37 +342,37 @@
+ 
+         unsigned int iTrack;
+ 
+-        obj->buffer[0] = 0x00;
+-
+-        sprintf(obj->buffer,"%s{\n",obj->buffer);
+-        sprintf(obj->buffer,"%s    \"timeStamp\": %llu,\n",obj->buffer,obj->in->timeStamp);
+-        sprintf(obj->buffer,"%s    \"src\": [\n",obj->buffer);
++        /* glibc sprintf rejects a %s source that overlaps the destination,
++           which dropped every SST object down to a single brace. */
++        char *cursor = obj->buffer;
++        cursor += sprintf(cursor, "{\n");
++        cursor += sprintf(cursor, "    \"timeStamp\": %llu,\n", obj->in->timeStamp);
++        cursor += sprintf(cursor, "    \"src\": [\n");
+ 
+         for (iTrack = 0; iTrack < obj->nTracks; iTrack++) {
+ 
+-            sprintf(obj->buffer,"%s        { \"id\": %llu, \"tag\": \"%s\", \"x\": %1.3f, \"y\": %1.3f, \"z\": %1.3f, \"activity\": %1.3f }", 
+-                    obj->buffer,
++            cursor += sprintf(cursor, "        { \"id\": %llu, \"tag\": \"%s\", \"x\": %1.3f, \"y\": %1.3f, \"z\": %1.3f, \"activity\": %1.3f }",
+                     obj->in->tracks->ids[iTrack],
+                     obj->in->tracks->tags[iTrack],
+-                    obj->in->tracks->array[iTrack*3+0], 
+-                    obj->in->tracks->array[iTrack*3+1], 
++                    obj->in->tracks->array[iTrack*3+0],
++                    obj->in->tracks->array[iTrack*3+1],
+                     obj->in->tracks->array[iTrack*3+2],
+                     obj->in->tracks->activity[iTrack]);
+ 
+             if (iTrack != (obj->nTracks - 1)) {
+ 
+-                sprintf(obj->buffer,"%s,",obj->buffer);
++                cursor += sprintf(cursor, ",");
+ 
+             }
+ 
+-            sprintf(obj->buffer,"%s\n",obj->buffer);
++            cursor += sprintf(cursor, "\n");
+ 
+         }
+-        
+-        sprintf(obj->buffer,"%s    ]\n",obj->buffer);
+-        sprintf(obj->buffer,"%s}\n",obj->buffer);
+ 
+-        obj->bufferSize = strlen(obj->buffer);
++        cursor += sprintf(cursor, "    ]\n");
++        cursor += sprintf(cursor, "}\n");
++
++        obj->bufferSize = (unsigned int)(cursor - obj->buffer);
+ 
+     }
+ 
+--- a/src/sink/snk_pots.c	2026-10-26 12:18:43.000000000 +0000
++++ b/src/sink/snk_pots.c	2026-11-29 23:20:00.038927672 +0000
+@@ -353,31 +353,28 @@
+ 
+         unsigned int iPot;
+ 
+-        obj->buffer[0] = 0x00;
+-
+-        sprintf(obj->buffer,"%s{\n",obj->buffer);
+-        sprintf(obj->buffer,"%s    \"timeStamp\": %llu,\n",obj->buffer,obj->in->timeStamp);
+-        sprintf(obj->buffer,"%s    \"src\": [\n",obj->buffer);
++        char *cursor = obj->buffer;
++        cursor += sprintf(cursor, "{\n");
++        cursor += sprintf(cursor, "    \"timeStamp\": %llu,\n", obj->in->timeStamp);
++        cursor += sprintf(cursor, "    \"src\": [\n");
+ 
+         for (iPot = 0; iPot < obj->nPots; iPot++) {
+ 
+-            sprintf(obj->buffer,"%s        { \"x\": %1.3f, \"y\": %1.3f, \"z\": %1.3f, \"E\": %1.3f }", obj->buffer, 
++            cursor += sprintf(cursor, "        { \"x\": %1.3f, \"y\": %1.3f, \"z\": %1.3f, \"E\": %1.3f }",
+                     obj->in->pots->array[iPot*4+0], obj->in->pots->array[iPot*4+1], obj->in->pots->array[iPot*4+2], obj->in->pots->array[iPot*4+3]);
+ 
+             if (iPot != (obj->nPots - 1)) {
+-
+-                sprintf(obj->buffer,"%s,",obj->buffer);
+-
++                cursor += sprintf(cursor, ",");
+             }
+ 
+-            sprintf(obj->buffer,"%s\n",obj->buffer);
++            cursor += sprintf(cursor, "\n");
+ 
+         }
+-        
+-        sprintf(obj->buffer,"%s    ]\n",obj->buffer);
+-        sprintf(obj->buffer,"%s}\n",obj->buffer);        
+ 
+-        obj->bufferSize = strlen(obj->buffer);
++        cursor += sprintf(cursor, "    ]\n");
++        cursor += sprintf(cursor, "}\n");
++
++        obj->bufferSize = (unsigned int)(cursor - obj->buffer);
+ 
+     }
+ 
+--- a/src/sink/snk_categories.c	2026-10-26 12:18:43.000000000 +0000
++++ b/src/sink/snk_categories.c	2026-11-29 23:22:22.414588370 +0000
+@@ -337,11 +337,10 @@
+ 
+         unsigned int iChannel;
+ 
+-        obj->buffer[0] = 0x00;
+-
+-        sprintf(obj->buffer,"%s{\n",obj->buffer);
+-        sprintf(obj->buffer,"%s    \"timeStamp\": %llu,\n",obj->buffer,obj->in->timeStamp);
+-        sprintf(obj->buffer,"%s    \"src\": [\n",obj->buffer);
++        char *cursor = obj->buffer;
++        cursor += sprintf(cursor, "{\n");
++        cursor += sprintf(cursor, "    \"timeStamp\": %llu,\n", obj->in->timeStamp);
++        cursor += sprintf(cursor, "    \"src\": [\n");
+ 
+         for (iChannel = 0; iChannel < obj->nChannels; iChannel++) {
+ 
+@@ -349,19 +348,19 @@
+ 
+                 case 0x01:
+ 
+-                    sprintf(obj->buffer,"%s        { \"category\": \"speech\" }",obj->buffer);
++                    cursor += sprintf(cursor, "        { \"category\": \"speech\" }");
+ 
+                 break;
+ 
+                 case 0x00:
+ 
+-                    sprintf(obj->buffer,"%s        { \"category\": \"nonspeech\" }",obj->buffer);
++                    cursor += sprintf(cursor, "        { \"category\": \"nonspeech\" }");
+ 
+                 break;
+ 
+                 default:
+ 
+-                    sprintf(obj->buffer,"%s        { \"category\": \"undefined\" }",obj->buffer);
++                    cursor += sprintf(cursor, "        { \"category\": \"undefined\" }");
+ 
+                 break;
+ 
+@@ -369,18 +368,18 @@
+ 
+             if (iChannel != (obj->nChannels - 1)) {
+ 
+-                sprintf(obj->buffer,"%s,",obj->buffer);
++                cursor += sprintf(cursor, ",");
+ 
+             }
+ 
+-            sprintf(obj->buffer,"%s\n",obj->buffer);
++            cursor += sprintf(cursor, "\n");
+ 
+         }
+         
+-        sprintf(obj->buffer,"%s    ]\n",obj->buffer);
+-        sprintf(obj->buffer,"%s}\n",obj->buffer);
++        cursor += sprintf(cursor, "    ]\n");
++        cursor += sprintf(cursor, "}\n");
+ 
+-        obj->bufferSize = strlen(obj->buffer);
++        obj->bufferSize = (unsigned int)(cursor - obj->buffer);
+ 
+     }
+ 

@@ -24,6 +24,9 @@ voice::Paths test_paths() {
   paths.embedding = voice::find_data_file("embedding_model.onnx");
   paths.classifier = voice::find_data_file("hey_jarvis_v0.1.onnx");
   paths.whisper = voice::find_data_file("ggml-tiny-q8_0.bin");
+  paths.tflite = voice::find_data_file("hey_jarvis.tflite");
+  paths.tflite_json = voice::find_data_file("hey_jarvis.json");
+  paths.tflite_so = voice::find_data_file("libtensorflowlite_c.so");
   return paths;
 }
 
@@ -31,7 +34,8 @@ voice::Paths test_paths() {
 
 int main() {
   const voice::Paths paths = test_paths();
-  expect(!paths.classifier.empty(), "hey_jarvis model is in runfiles");
+  expect(!paths.classifier.empty(), "hey_jarvis onnx model is in runfiles");
+  expect(!paths.tflite.empty() && !paths.tflite_so.empty(), "microWakeWord tflite runtime is in runfiles");
   expect(!paths.whisper.empty(), "whisper tiny q8 model is in runfiles");
   if (g_failures) return 1;
 
@@ -44,7 +48,10 @@ int main() {
   const voice::Result start = voice::run_wav(positive, paths);
   expect(start.error.empty(), "start timer pipeline error: " + start.error);
   expect(start.wake, "hey jarvis detected on the start-timer clip");
-  expect(start.wake_engine == "openwakeword-hey_jarvis_v0.1", "wake engine is openWakeWord hey_jarvis");
+  expect(start.wake_engine == "microwakeword-hey_jarvis", "default wake engine is microWakeWord hey_jarvis");
+  const voice::Result oww = voice::run_wav(positive, paths, "openwakeword");
+  expect(oww.wake, "openWakeWord still accepts the same clip");
+  expect(oww.wake_engine == "openwakeword-hey_jarvis_v0.1", "openwakeword flag selects the ONNX graphs");
   expect(start.command == "start_timer", "command is start_timer, transcript=\"" + start.transcript + "\"");
 
   const voice::Result show = voice::run_wav(red, paths);

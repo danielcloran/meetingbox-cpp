@@ -11,6 +11,10 @@
     {"file": "no_wake_meeting_guy.wav", "wake": false, "command": null, "noise": "clean meeting speech"},
     {"file": "no_wake_hey_google_jenny.wav", "wake": false, "command": null, "noise": "different wake phrase"},
     {"file": "background_speech_guy.wav", "wake": false, "command": null, "noise": "background speech only"},
-    {"file": "noise_only.wav", "wake": false, "command": null, "noise": "pink noise"}
+    {"file": "noise_only.wav", "wake": false, "command": null, "noise": "pink noise"},
+    {"file": "hard_hey_travis.wav", "wake": false, "command": null, "noise": "similar phrase: hey travis", "group": "hard"},
+    {"file": "hard_hey_jarred.wav", "wake": false, "command": null, "noise": "similar phrase: hey jarred", "group": "hard"},
+    {"file": "hard_meeting_chatter.wav", "wake": false, "command": null, "noise": "meeting chatter, no wake phrase", "group": "hard"},
+    {"file": "hard_meeting_notes.wav", "wake": false, "command": null, "noise": "meeting chatter, send the notes", "group": "hard"}
   ]
 }

@@ -6,7 +6,7 @@ Daniel's question: drop Porcupine and Lex if an open-source model does the same 
 
 **What shipped:** openWakeWord `hey_jarvis_v0.1` (Apache-2.0) then whisper.cpp tiny `q8_0` (MIT). The wake phrase is the pretrained **hey jarvis**. A custom "hey meetingbox" model was not trained. The C++ wake detector matches the reference library's hit times on this fixture (clean Guy clip 1.04 s, 10 dB noise 0.96 s).
 
-microWakeWord's `hey_jarvis.tflite` (Apache-2.0, 52 KB) matched every accept and reject and was the small, fast wake word. It is not the linked engine. Its frontend is a TFLite Micro feature extractor; the binary runs the ONNX graphs so the product path is the same models as the reference library.
+microWakeWord's `hey_jarvis.tflite` (Apache-2.0, 52 KB) is now the linked default. The C++ binary uses the TFLite C API and the same Micro frontend as pymicro-features 2.0.2. `--wake=openwakeword` still runs the ONNX graphs. On this machine's C++ build, both engines are 5/5 true accept and 0/5 false accept on the original ten clips. Four harder negatives were added (`hard_hey_travis.wav`, `hard_hey_jarred.wav`, `hard_meeting_chatter.wav`, `hard_meeting_notes.wav`, espeak-ng, 16 kHz). microWakeWord rejected all four. openWakeWord accepted `hard_hey_jarred.wav`. That is why microWakeWord is the default.
 
 ## How the numbers were taken
 
@@ -69,4 +69,6 @@ Lex latency: AWS publishes the CloudWatch metric `RuntimeSucessfulRequestLatency
 
 Open source wins on this product. Cost is zero and the audio never leaves the box. On this fixture, openWakeWord and microWakeWord both accepted every "hey jarvis" and rejected "hey google", bare commands, and noise. Whisper tiny transcribed every command, including the noisy ones; Vosk and the 20M zipformer did not. Porcupine and Lex could not be run here without a key or AWS, and both cost money once the box is a product.
 
-The binary uses openWakeWord plus whisper.cpp tiny, not microWakeWord, because the ONNX graphs are the whole frontend and the C++ scores were checked against the reference library. microWakeWord is the smaller wake word if a later change ports its feature frontend.
+The binary defaults to microWakeWord plus whisper.cpp tiny. openWakeWord remains `--wake=openwakeword`. The C++ scores on the original ten clips match: 5/5 true accept, 0/5 false accept. The harder negatives are where they differ, and microWakeWord is the one that rejects them.
+
+Arm64 latency and RSS for this linked build are the `audio-bench` job on this pull request (`ubuntu-24.04-arm`), artifact `audio-bench-arm64`, files `microwakeword.json`, `openwakeword.json`, and `wake_bench.json`. The host C++ accept/reject above is already measured. The older arm64 table further up is the previous Python harness on the ten clips, not this binary. The numbers from this pull request's arm64 job are recorded in the section "This pull request, arm64" once that job finishes.

@@ -34,6 +34,7 @@ def clips():
     for row in manifest["clips"]:
         row = dict(row)
         row["pcm"] = load_wav(AUDIO / row["file"])
+        row["hard"] = row.get("group") == "hard"
         out.append(row)
     return out
 
@@ -64,15 +65,27 @@ def score_wake(detect):
         rows.append({
             "file": clip["file"],
             "expect_wake": clip["wake"],
+            "hard": bool(clip["hard"]),
             "hit": bool(hit),
             "at_s": None if at is None else round(at, 3),
         })
     wall = time.perf_counter() - t0
-    pos = [r for r in rows if r["expect_wake"]]
-    neg = [r for r in rows if not r["expect_wake"]]
+    # The original ten clips are the 5/5 and 0/5 gate. group=hard is extra.
+    base = [r for r in rows if not r["hard"]]
+    hard = [r for r in rows if r["hard"]]
+    pos = [r for r in base if r["expect_wake"]]
+    neg = [r for r in base if not r["expect_wake"]]
     ta = sum(r["hit"] for r in pos) / max(1, len(pos))
     fa = sum(r["hit"] for r in neg) / max(1, len(neg))
-    return {"clips": rows, "true_accept": ta, "false_accept": fa, "scan_s": wall}
+    return {
+        "clips": rows,
+        "true_accept": ta,
+        "false_accept": fa,
+        "true_accept_n": "%d/%d" % (sum(r["hit"] for r in pos), len(pos)),
+        "false_accept_n": "%d/%d" % (sum(r["hit"] for r in neg), len(neg)),
+        "hard_false_accept_n": "%d/%d" % (sum(r["hit"] for r in hard), len(hard)),
+        "scan_s": wall,
+    }
 
 
 def score_stt(transcribe):

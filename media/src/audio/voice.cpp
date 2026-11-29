@@ -1,4 +1,5 @@
 #include "audio/voice.hpp"
+#include "audio/microwakeword.hpp"
 #include "audio/openwakeword.hpp"
 #include "audio/stt_whisper.hpp"
 
@@ -6,19 +7,34 @@
 
 namespace voice {
 
-Result run_pcm(const int16_t *samples, size_t n, const Paths &paths) {
+Result run_pcm(const int16_t *samples, size_t n, const Paths &paths, const std::string &engine) {
   Result result;
-  result.wake_engine = "openwakeword-hey_jarvis_v0.1";
-  HeyJarvisDetector wake;
-  const std::string load_error = wake.load(paths.melspec, paths.embedding, paths.classifier);
-  if (!load_error.empty()) {
-    result.error = load_error;
+  const std::string which = engine.empty() ? default_wake_engine() : engine;
+  size_t at = 0;
+  if (which == "openwakeword") {
+    HeyJarvisDetector wake;
+    const std::string load_error = wake.load(paths.melspec, paths.embedding, paths.classifier);
+    if (!load_error.empty()) {
+      result.error = load_error;
+      return result;
+    }
+    result.wake_engine = wake.name();
+    result.wake_phrase = wake.phrase();
+    result.wake = wake.detect(samples, n, at) == 1;
+  } else if (which == "microwakeword") {
+    MicroHeyJarvis wake;
+    const std::string load_error = wake.load(paths.tflite, paths.tflite_json, paths.tflite_so);
+    if (!load_error.empty()) {
+      result.error = load_error;
+      return result;
+    }
+    result.wake_engine = wake.name();
+    result.wake_phrase = wake.phrase();
+    result.wake = wake.detect(samples, n, at) == 1;
+  } else {
+    result.error = "unknown wake engine " + which;
     return result;
   }
-  result.wake_engine = wake.name();
-  result.wake_phrase = wake.phrase();
-  size_t at = 0;
-  result.wake = wake.detect(samples, n, at) == 1;
   if (!result.wake) {
     result.command = "none";
     std::cerr << "wake=miss engine=" << result.wake_engine << " phrase=\"" << result.wake_phrase << "\"\n";
@@ -40,7 +56,7 @@ Result run_pcm(const int16_t *samples, size_t n, const Paths &paths) {
   return result;
 }
 
-Result run_wav(const std::string &path, const Paths &paths) {
+Result run_wav(const std::string &path, const Paths &paths, const std::string &engine) {
   std::vector<int16_t> samples;
   const std::string err = read_wav_s16(path, samples);
   if (!err.empty()) {
@@ -49,7 +65,7 @@ Result run_wav(const std::string &path, const Paths &paths) {
     return result;
   }
   std::cerr << "mic=file path=" << path << " samples=" << samples.size() << "\n";
-  Result result = run_pcm(samples.data(), samples.size(), paths);
+  Result result = run_pcm(samples.data(), samples.size(), paths, engine);
   result.mic = "file";
   return result;
 }
