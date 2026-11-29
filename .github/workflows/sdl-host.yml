@@ -61,7 +61,7 @@ jobs:
           test "${actual}" = "${expected}"
 
       - name: Test the default host
-        run: bazel test //src:timebox_host_test //src:voice_path_test //media:box_layout_test //media:timer_paint_test
+        run: bazel test //src:timebox_host_test //src:voice_path_test //media:box_layout_test //media:timer_paint_test //tools/talker_feeder:talker_e2e
 
       - name: Build the MCP server
         run: bazel build //src:timebox_mcp

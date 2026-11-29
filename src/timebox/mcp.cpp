@@ -156,6 +156,10 @@ Json::Value process_json(const TimeboxProcess &process) {
   value["indefinite"] = process.indefinite;
   value["scroll_px"] = process.scroll_px;
   value["content_width"] = process.content_width;
+  if (process.kind == "talker") {
+    value["sst_port"] = process.sst_port;
+    value["view"] = process.talker_view;
+  }
   return value;
 }
 
@@ -197,12 +201,13 @@ Json::Value tool_list() {
       schema(Json::Value(Json::objectValue), {}));
 
   Json::Value start_props;
-  start_props["kind"] = prop("string", "timer, paint, tape, or sequence");
+  start_props["kind"] = prop("string", "timer, paint, tape, sequence, or talker");
   start_props["kind"]["enum"] = Json::Value(Json::arrayValue);
   start_props["kind"]["enum"].append("timer");
   start_props["kind"]["enum"].append("paint");
   start_props["kind"]["enum"].append("tape");
   start_props["kind"]["enum"].append("sequence");
+  start_props["kind"]["enum"].append("talker");
   start_props["name"] = prop("string", "Unique process name");
   start_props["seconds"] = prop("integer", "Timer length. Default 60. Ignored for paint, tape, and sequence.");
   start_props["focus"] = prop("boolean", "Show this process on the LEDs. Default true. Does not stop others.");
@@ -211,10 +216,23 @@ Json::Value tool_list() {
   start_props["loop"] = prop("boolean", "Tape and sequence. true repeats. false plays once, then the slot is reaped. Default true. Ignored when indefinite is true.");
   start_props["indefinite"] = prop(
       "boolean",
-      "Tape only. true loops with no expiry: the reap path never removes it, and it still uses one of the 8 slots until timebox_stop. Default false.");
+      "Tape only. true loops with no expiry: the reap path never removes it, and it still uses one of the 8 slots until timebox_stop. Default false. A talker is indefinite either way.");
   start_props["fps"] = prop("number", "Sequence playback rate, capped at the 50 Hz host tick. Default 10.");
+  start_props["view"] = prop("string", "Talker picture: cumulative (2020 column bars) or timeline (time vs direction). Default cumulative.");
+  start_props["mic_flip"] = prop(
+      "boolean",
+      "Talker calibration. true reverses the column because the ReSpeaker was mounted upside down. Default true.");
+  start_props["face_offset"] = prop(
+      "integer",
+      "Talker calibration. Columns subtracted after the flip, then wrapped on 256. Default 64, one wall.");
+  start_props["row_ms"] = prop(
+      "integer",
+      "Talker timeline row length in milliseconds, 20..3600000. Default 1000. The newest 64 rows stay on screen.");
+  start_props["sst_port"] = prop(
+      "integer",
+      "Talker ODAS SST listen port on 127.0.0.1. Default 9002. 0 picks a free port. -1 does not listen.");
   add("timebox_start",
-      "Start a timer, paint, tape, or sequence process. At most 8 run at once. Finished timers, tapes, and sequences are dropped first so their slots can be reused; an indefinite tape is not finished and is not dropped. Eight live processes still fail. focus defaults to true and does not stop other processes. Tape and sequence pixels arrive through timebox_upload.",
+      "Start a timer, paint, tape, sequence, or talker process. At most 8 run at once. Finished timers, tapes, and sequences are dropped first so their slots can be reused; an indefinite tape is not finished and is not dropped. A talker has no expiry and is not dropped. Eight live processes still fail. focus defaults to true and does not stop other processes. Tape and sequence pixels arrive through timebox_upload. A talker reads ODAS SST JSON on 127.0.0.1:9002.",
       schema(std::move(start_props), {"kind", "name"}));
 
   Json::Value id_name;
@@ -291,8 +309,12 @@ Json::Value tool_list() {
   param_props["color"] = schema(std::move(color_props), {});
   param_props["color"]["description"] =
       "Multiply source channels by color/255. 255,255,255 is identity. Black stays black.";
+  param_props["view"] = prop("string", "Talker view: cumulative or timeline. Does not clear the sums.");
+  param_props["mic_flip"] = prop("boolean", "Talker mic-upside-down flip. Applies to later SST frames.");
+  param_props["face_offset"] = prop("integer", "Talker face offset in columns. Applies to later SST frames.");
+  param_props["row_ms"] = prop("integer", "Talker timeline milliseconds per row, 20..3600000.");
   add("timebox_set_params",
-      "Change speed, direction, loop, fps, or color on a running process. The slot is rebuilt before the call returns. Playback continues from the current offset or frame.",
+      "Change speed, direction, loop, fps, or color on a running process, or the talker view and calibration. The slot is rebuilt before the call returns. Playback continues from the current offset or frame. A talker cannot be given an expiry.",
       schema(std::move(param_props), {"process_id"}));
 
   add("timebox_snapshot",
@@ -348,7 +370,7 @@ Json::Value call_tool(TimeboxHost &host, const Json::Value &id, const Json::Valu
 
   if (name == "timebox_start") {
     if (!args.isMember("kind") || !args["kind"].isString())
-      return tool_fail(id, "kind must be timer, paint, tape, or sequence");
+      return tool_fail(id, "kind must be timer, paint, tape, sequence, or talker");
     if (!args.isMember("name") || !args["name"].isString())
       return tool_fail(id, "name is required");
     int seconds = -1;
@@ -388,9 +410,40 @@ Json::Value call_tool(TimeboxHost &host, const Json::Value &id, const Json::Valu
         return tool_fail(id, "fps must be a number");
       fps = args["fps"].asDouble();
     }
+    const std::string kind = args["kind"].asString();
+    TalkerOptions talker_opt;
+    const TalkerOptions *talker = nullptr;
+    if (kind == "talker") {
+      if (args.isMember("view") && !args["view"].isNull()) {
+        if (!args["view"].isString())
+          return tool_fail(id, "view must be cumulative or timeline");
+        talker_opt.view = args["view"].asString();
+      }
+      if (args.isMember("mic_flip") && !args["mic_flip"].isNull()) {
+        if (!args["mic_flip"].isBool())
+          return tool_fail(id, "mic_flip must be a boolean");
+        talker_opt.mic_flip = args["mic_flip"].asBool();
+      }
+      if (args.isMember("face_offset") && !args["face_offset"].isNull()) {
+        if (!args["face_offset"].isInt())
+          return tool_fail(id, "face_offset must be an integer");
+        talker_opt.face_offset = args["face_offset"].asInt();
+      }
+      if (args.isMember("row_ms") && !args["row_ms"].isNull()) {
+        if (!args["row_ms"].isInt())
+          return tool_fail(id, "row_ms must be an integer");
+        talker_opt.row_ms = args["row_ms"].asInt();
+      }
+      if (args.isMember("sst_port") && !args["sst_port"].isNull()) {
+        if (!args["sst_port"].isInt())
+          return tool_fail(id, "sst_port must be an integer");
+        talker_opt.sst_port = args["sst_port"].asInt();
+      }
+      talker = &talker_opt;
+    }
     TimeboxProcess created;
-    const std::string error = host.start_process(args["kind"].asString(), args["name"].asString(), seconds,
-                                                 focus, &created, speed, direction, loop, fps, indefinite);
+    const std::string error = host.start_process(kind, args["name"].asString(), seconds, focus, &created, speed,
+                                                 direction, loop, fps, indefinite, talker);
     if (!error.empty())
       return tool_fail(id, error);
     return tool_ok(id, process_json(created));
@@ -602,6 +655,30 @@ Json::Value call_tool(TimeboxHost &host, const Json::Value &id, const Json::Valu
         error = channel("b", params.b);
       if (!error.empty())
         return tool_fail(id, error);
+    }
+    if (args.isMember("view") && !args["view"].isNull()) {
+      if (!args["view"].isString())
+        return tool_fail(id, "view must be cumulative or timeline");
+      params.has_view = true;
+      params.view = args["view"].asString();
+    }
+    if (args.isMember("mic_flip") && !args["mic_flip"].isNull()) {
+      if (!args["mic_flip"].isBool())
+        return tool_fail(id, "mic_flip must be a boolean");
+      params.has_mic_flip = true;
+      params.mic_flip = args["mic_flip"].asBool();
+    }
+    if (args.isMember("face_offset") && !args["face_offset"].isNull()) {
+      if (!args["face_offset"].isInt())
+        return tool_fail(id, "face_offset must be an integer");
+      params.has_face_offset = true;
+      params.face_offset = args["face_offset"].asInt();
+    }
+    if (args.isMember("row_ms") && !args["row_ms"].isNull()) {
+      if (!args["row_ms"].isInt())
+        return tool_fail(id, "row_ms must be an integer");
+      params.has_row_ms = true;
+      params.row_ms = args["row_ms"].asInt();
     }
     TimeboxProcess updated;
     const std::string error = host.set_params(id_arg, params, &updated);
