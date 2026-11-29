@@ -498,6 +498,7 @@ void test_finished_timers_free_slots() {
 }  // namespace
 
 int run_kind_tests();
+int run_talker_tests();
 
 int main() {
   test_two_processes_focus_and_paint();
@@ -506,6 +507,7 @@ int main() {
   test_present_does_not_block();
   test_finished_timers_free_slots();
   g_failures += run_kind_tests();
+  g_failures += run_talker_tests();
   if (g_failures != 0) {
     std::cerr << g_failures << " timebox host checks failed\n";
     return 1;

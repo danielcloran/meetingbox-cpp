@@ -52,6 +52,15 @@ struct TimeboxParams {
   uint8_t r = 255;
   uint8_t g = 255;
   uint8_t b = 255;
+  // Talker tracker. Ignored by timer, paint, tape, and sequence.
+  bool has_view = false;
+  std::string view;
+  bool has_mic_flip = false;
+  bool mic_flip = true;
+  bool has_face_offset = false;
+  int face_offset = 64;
+  bool has_row_ms = false;
+  int row_ms = 1000;
 };
 
 class ProcessKind {
@@ -69,8 +78,14 @@ class ProcessKind {
   virtual void advance(long long dt_ms) = 0;
   virtual bool finished() const = 0;
   // No expiry. reap skips these even if finished() is true. They still
-  // occupy a slot until stop_process.
+  // occupy a slot until stop_process. Tape sets this from its start flag.
+  // Talker is always indefinite: a meeting has no end frame.
   virtual bool indefinite() const { return false; }
+  // TCP port the talker is reading ODAS SST from. -1 when this kind does
+  // not listen. 0 is not returned; the bound port is.
+  virtual int sst_port() const { return -1; }
+  // "cumulative" or "timeline" for a talker. Empty for every other kind.
+  virtual std::string talker_view() const { return {}; }
   // Writes exactly kBytes. Black where this kind has no pixels yet.
   virtual void render(std::vector<uint8_t> &frame) const = 0;
 
@@ -114,13 +129,26 @@ class ProcessKind {
   }
 };
 
+// Talker start options. sst_port 9002 is the ODAS SST port. 0 picks a free
+// port. -1 does not listen (tests feed frames in process). mic_flip and
+// face_offset are the 2020 calibration; see timebox/talker.hpp.
+struct TalkerOptions {
+  std::string view = "cumulative";
+  bool mic_flip = true;
+  int face_offset = 64;
+  int row_ms = 1000;
+  int sst_port = 9002;
+};
+
 // seconds < 0 selects the timer default. direction is "left" or "right"
 // (content motion). host_period_ms is the present/tick period; a sequence
-// will not play faster than that. indefinite is only valid for tape: the
-// strip loops and finished() stays false until the process is stopped.
+// will not play faster than that. indefinite is valid for tape (the strip
+// loops until stop) and for talker (always, the flag is not required).
+// talker is read only when kind is "talker"; null uses TalkerOptions{}.
 std::unique_ptr<ProcessKind> create_process_kind(const std::string &kind, int seconds,
                                                 double speed_px_s, const std::string &direction,
                                                 bool loop, double fps, int host_period_ms,
-                                                bool indefinite, std::string &error);
+                                                bool indefinite, std::string &error,
+                                                const TalkerOptions *talker = nullptr);
 
 #endif

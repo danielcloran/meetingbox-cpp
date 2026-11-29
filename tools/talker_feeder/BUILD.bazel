@@ -1,0 +1,10 @@
+sh_test(
+    name = "talker_e2e",
+    size = "small",
+    srcs = ["run_e2e.sh"],
+    data = [
+        "talker_feeder.py",
+        "test_talker_e2e.py",
+        "//src:timebox_mcp",
+    ],
+)
