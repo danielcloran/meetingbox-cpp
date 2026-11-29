@@ -57,6 +57,10 @@ Json::Value ok_process(const TimeboxProcess &process, bool complete = true) {
   value["indefinite"] = process.indefinite;
   value["done"] = process.done;
   value["complete"] = complete;
+  if (process.kind == "talker") {
+    value["sst_port"] = process.sst_port;
+    value["view"] = process.talker_view;
+  }
   return value;
 }
 
@@ -127,7 +131,7 @@ std::string handle_line(TimeboxHost &host, const std::string &line) {
 
   if (op == "start") {
     if (!root.isMember("kind") || !root["kind"].isString())
-      return dump(fail("kind must be timer, paint, tape, or sequence"));
+      return dump(fail("kind must be timer, paint, tape, sequence, or talker"));
     if (!root.isMember("name") || !root["name"].isString())
       return dump(fail("name is required"));
     int seconds = -1;
@@ -157,10 +161,40 @@ std::string handle_line(TimeboxHost &host, const std::string &line) {
       fps = root["fps"].asDouble();
     }
     bool indefinite = root.isMember("indefinite") && root["indefinite"].isBool() && root["indefinite"].asBool();
+    const std::string kind = root["kind"].asString();
+    TalkerOptions talker_opt;
+    const TalkerOptions *talker = nullptr;
+    if (kind == "talker") {
+      if (root.isMember("view") && !root["view"].isNull()) {
+        if (!root["view"].isString())
+          return dump(fail("view must be cumulative or timeline"));
+        talker_opt.view = root["view"].asString();
+      }
+      if (root.isMember("mic_flip") && !root["mic_flip"].isNull()) {
+        if (!root["mic_flip"].isBool())
+          return dump(fail("mic_flip must be a boolean"));
+        talker_opt.mic_flip = root["mic_flip"].asBool();
+      }
+      if (root.isMember("face_offset") && !root["face_offset"].isNull()) {
+        if (!root["face_offset"].isInt())
+          return dump(fail("face_offset must be an integer"));
+        talker_opt.face_offset = root["face_offset"].asInt();
+      }
+      if (root.isMember("row_ms") && !root["row_ms"].isNull()) {
+        if (!root["row_ms"].isInt())
+          return dump(fail("row_ms must be an integer"));
+        talker_opt.row_ms = root["row_ms"].asInt();
+      }
+      if (root.isMember("sst_port") && !root["sst_port"].isNull()) {
+        if (!root["sst_port"].isInt())
+          return dump(fail("sst_port must be an integer"));
+        talker_opt.sst_port = root["sst_port"].asInt();
+      }
+      talker = &talker_opt;
+    }
     TimeboxProcess created;
-    const std::string error =
-        host.start_process(root["kind"].asString(), root["name"].asString(), seconds, focus, &created, speed,
-                           direction, loop, fps, indefinite);
+    const std::string error = host.start_process(kind, root["name"].asString(), seconds, focus, &created, speed,
+                                                 direction, loop, fps, indefinite, talker);
     if (!error.empty())
       return dump(fail(error));
     return dump(ok_process(created));
@@ -283,6 +317,30 @@ std::string handle_line(TimeboxHost &host, const std::string &line) {
           !color_byte(color.get("g", 255), params.g, error) ||
           !color_byte(color.get("b", 255), params.b, error))
         return dump(fail(error));
+    }
+    if (root.isMember("view") && !root["view"].isNull()) {
+      if (!root["view"].isString())
+        return dump(fail("view must be cumulative or timeline"));
+      params.has_view = true;
+      params.view = root["view"].asString();
+    }
+    if (root.isMember("mic_flip") && !root["mic_flip"].isNull()) {
+      if (!root["mic_flip"].isBool())
+        return dump(fail("mic_flip must be a boolean"));
+      params.has_mic_flip = true;
+      params.mic_flip = root["mic_flip"].asBool();
+    }
+    if (root.isMember("face_offset") && !root["face_offset"].isNull()) {
+      if (!root["face_offset"].isInt())
+        return dump(fail("face_offset must be an integer"));
+      params.has_face_offset = true;
+      params.face_offset = root["face_offset"].asInt();
+    }
+    if (root.isMember("row_ms") && !root["row_ms"].isNull()) {
+      if (!root["row_ms"].isInt())
+        return dump(fail("row_ms must be an integer"));
+      params.has_row_ms = true;
+      params.row_ms = root["row_ms"].asInt();
     }
     TimeboxProcess updated;
     error = host.set_params(id, params, &updated);

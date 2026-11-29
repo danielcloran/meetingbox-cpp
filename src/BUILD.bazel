@@ -78,6 +78,7 @@ cc_library(
         "timebox/kind.cpp",
         "timebox/mcp.cpp",
         "timebox/stream.cpp",
+        "timebox/talker.cpp",
     ],
     copts = ["-std=c++17"],
     linkopts = ["-pthread"],
@@ -111,6 +112,7 @@ cc_test(
     srcs = [
         "timebox/host_test.cpp",
         "timebox/kind_test.cpp",
+        "timebox/talker_test.cpp",
     ],
     copts = ["-std=c++17"],
     linkopts = ["-pthread"],

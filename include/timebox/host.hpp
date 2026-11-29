@@ -24,10 +24,11 @@ class TimeboxStream;
 // sequence that played once is removed on the tick that finishes it, which
 // frees its slot. An indefinite tape has no expiry: the reap path never
 // removes it, and it still occupies one of the eight slots until
-// timebox_stop. If a finished process was focused, focus clears and the last
-// frame stays on the LEDs until the next show or start. Paint stays until
-// timebox_stop. Unfocused processes keep running until they finish or are
-// stopped.
+// timebox_stop. A talker is the same kind of process: it listens for ODAS
+// until timebox_stop and is never reaped. If a finished process was focused,
+// focus clears and the last frame stays on the LEDs until the next show or
+// start. Paint stays until timebox_stop. Unfocused processes keep running
+// until they finish or are stopped.
 
 struct TimeboxProcess {
   int id = 0;
@@ -43,6 +44,11 @@ struct TimeboxProcess {
   // Tape column at the left of the window. 0 for kinds that do not scroll.
   int scroll_px = 0;
   int content_width = 0;
+  // Talker SST listen port. -1 for every other kind, and for a talker that
+  // was started with sst_port -1.
+  int sst_port = -1;
+  // "cumulative" or "timeline" when kind is talker. Empty otherwise.
+  std::string talker_view;
 };
 
 struct TimeboxStatus {
@@ -96,15 +102,17 @@ class TimeboxHost {
 
   // seconds < 0 uses kDefaultTimerSeconds for a timer and is ignored otherwise.
   // speed, direction, and loop apply to tape. fps and loop apply to sequence.
-  // indefinite applies to tape only: no expiry, loops, and reap will not take
-  // the slot. focus switches the LEDs and does not stop any other process.
-  // Finished processes are dropped before the name check and the slot allocation.
-  // Indefinite processes are not finished, so they are not dropped. Eight live
-  // processes, indefinite or not, still return "process table full (8)".
+  // indefinite applies to tape: no expiry, loops, and reap will not take the
+  // slot. A talker is indefinite either way; the flag is not required.
+  // talker is used only when kind is "talker". focus switches the LEDs and
+  // does not stop any other process. Finished processes are dropped before
+  // the name check and the slot allocation. Indefinite processes are not
+  // finished, so they are not dropped. Eight live processes, indefinite or
+  // not, still return "process table full (8)".
   std::string start_process(const std::string &kind, const std::string &name, int seconds, bool focus,
                             TimeboxProcess *created, double speed_px_s = 60.0,
                             const std::string &direction = "left", bool loop = true, double fps = 10.0,
-                            bool indefinite = false);
+                            bool indefinite = false, const TalkerOptions *talker = nullptr);
   std::string stop_process(int id, const std::string &name, TimeboxProcess *stopped);
   std::string show_process(int id, const std::string &name, TimeboxProcess *focused);
   // rgb is packed RGB888, kWidth * kHeight, no padding. Paint slots only.
