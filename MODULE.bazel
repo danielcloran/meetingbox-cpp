@@ -8,6 +8,7 @@ module(
 )
 
 # Core dependencies available from the Bazel Central Registry.
+bazel_dep(name = "bazel_skylib", version = "1.7.1")
 bazel_dep(name = "rules_cc", version = "0.1.1")
 bazel_dep(name = "fmt", version = "11.0.2")
 bazel_dep(name = "spdlog", version = "1.15.0")
@@ -18,7 +19,9 @@ bazel_dep(name = "rules_foreign_cc", version = "0.15.1")
 # Load repository rule helpers so we can bring in dependencies
 # that are not yet published to the registry.
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 git_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:git.bzl", "git_repository")
+whisper_cpp = use_repo_rule("//third_party:whisper_repository.bzl", "whisper_cpp")
 
 # SDL2 is fetched and built by Bazel (static lib, dummy video driver).
 # A fresh clone does not need libsdl2-dev, Homebrew SDL, or a committed framework.
@@ -29,6 +32,52 @@ http_archive(
     strip_prefix = "SDL2-2.32.0",
     urls = ["https://github.com/libsdl-org/SDL/releases/download/release-2.32.0/SDL2-2.32.0.tar.gz"],
 )
+
+# HUB75 panels. --config=pi links this. The ws281x fetch below is the old
+# string driver; the pi present path does not select it.
+git_repository(
+    name = "rpi_rgb_led_matrix",
+    remote = "https://github.com/hzeller/rpi-rgb-led-matrix.git",
+    commit = "3da7a3bdfca4637bb79ff038bc2bb26965197db5",
+    build_file = "//third_party:rgbmatrix.BUILD",
+)
+
+# ONNX Runtime 1.32.0 C/C++ API (MIT). Both linux libcs are in the NuGet zip.
+http_archive(
+    name = "onnxruntime",
+    build_file = "//third_party:onnxruntime.BUILD",
+    sha256 = "a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db",
+    type = "zip",
+    urls = ["https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.32.0"],
+)
+
+# openWakeWord 0.4.0 models (Apache-2.0). hey_jarvis is the pretrained wake word.
+http_archive(
+    name = "openwakeword",
+    build_file_content = """
+filegroup(
+    name = "models",
+    srcs = [
+        "openwakeword/resources/models/embedding_model.onnx",
+        "openwakeword/resources/models/hey_jarvis_v0.1.onnx",
+        "openwakeword/resources/models/melspectrogram.onnx",
+    ],
+    visibility = ["//visibility:public"],
+)
+""",
+    sha256 = "58714db20d9fdc6a089e4ef714c98807519ba00822bd32e156ad4f2a00ec9d23",
+    strip_prefix = "openwakeword-0.4.0",
+    urls = ["https://files.pythonhosted.org/packages/16/40/2afdab3146f08fa51ca74eba6f44ce4f26bd2bd88e255f34b42b0f495ef0/openwakeword-0.4.0.tar.gz"],
+)
+
+http_file(
+    name = "whisper_tiny_q8",
+    downloaded_file_path = "ggml-tiny-q8_0.bin",
+    sha256 = "c2085835d3f50733e2ff6e4b41ae8a2b8d8110461e18821b09a15c40c42d1cca",
+    urls = ["https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q8_0.bin"],
+)
+
+whisper_cpp(name = "whisper_cpp")
 
 # rpi_ws281x library for WS2812B LED control
 git_repository(
@@ -87,6 +136,72 @@ cc_library(
 )
 """,
 )
+
+# introlab ODAS (odaslive). The ReSpeaker config is config/odas/. The patch
+# stops glibc from dropping SST JSON: sprintf cannot use the destination as
+# its own %s source, and that is what the stock sinks do.
+http_archive(
+    name = "odas",
+    build_file = "//third_party:odas.BUILD",
+    # An extra flag keeps Bazel from using its native patcher, which rejects
+    # this diff. GNU patch applies it.
+    patch_args = ["-p1", "--forward"],
+    patch_tool = "patch",
+    patches = ["//third_party:odas_json_sprintf.patch"],
+    sha256 = "06118079f767fb83b20e0322d9b8d64124ac3e235f7add87dd583936efb6e39f",
+    strip_prefix = "odas-004cb824c6073771cb23cf9139f01e9d8581025b",
+    urls = ["https://github.com/introlab/odas/archive/004cb824c6073771cb23cf9139f01e9d8581025b.tar.gz"],
+)
+
+# TFLite Micro frontend (Apache-2.0) used by microWakeWord. Not the Python wheel.
+http_archive(
+    name = "pymicro_features",
+    build_file = "//third_party:microfrontend.BUILD",
+    patch_cmds = ["rm -f tensorflow/lite/experimental/microfrontend/lib/BUILD"],
+    sha256 = "0d0bed7843ec78b6ced82d1a2dcddeb4fe5df61b3af80a281d0868c8e279c727",
+    strip_prefix = "pymicro_features-2.0.2",
+    urls = ["https://files.pythonhosted.org/packages/39/46/328092b4df890385594cf3d3e6015da72d77f63c58d3057276ac2353e891/pymicro_features-2.0.2.tar.gz"],
+)
+
+# microWakeWord hey_jarvis (Apache-2.0) plus the TFLite C API for this CPU.
+# The model bytes are the same in both wheels. The .so is not.
+http_archive(
+    name = "microwakeword_x64",
+    build_file_content = """
+filegroup(
+    name = "hey_jarvis",
+    srcs = [
+        "pymicro_wakeword/lib/libtensorflowlite_c.so",
+        "pymicro_wakeword/models/hey_jarvis.json",
+        "pymicro_wakeword/models/hey_jarvis.tflite",
+    ],
+    visibility = ["//visibility:public"],
+)
+""",
+    sha256 = "3869f536402b1254e3be3549d3a462ecd6ed21ce2c3e77ec8eb501c3c700417c",
+    type = "zip",
+    urls = ["https://files.pythonhosted.org/packages/59/db/651fffa65447022403cb44968a2e2a717c31a33ebe17e77e1e96a6289623/pymicro_wakeword-2.5.0-py3-none-manylinux_2_35_x86_64.whl"],
+)
+
+http_archive(
+    name = "microwakeword_arm64",
+    build_file_content = """
+filegroup(
+    name = "hey_jarvis",
+    srcs = [
+        "pymicro_wakeword/lib/libtensorflowlite_c.so",
+        "pymicro_wakeword/models/hey_jarvis.json",
+        "pymicro_wakeword/models/hey_jarvis.tflite",
+    ],
+    visibility = ["//visibility:public"],
+)
+""",
+    sha256 = "6c75b77c936efd19b8c35a094cb7e3fdbd4ebcd0f63635a0851ce591990829f2",
+    type = "zip",
+    urls = ["https://files.pythonhosted.org/packages/61/c2/764792cf610550c6e8dc06cc7ece77c0a3020054c029c907c2bbdda526f3/pymicro_wakeword-2.5.0-py3-none-manylinux_2_35_aarch64.whl"],
+)
+
+register_toolchains("//toolchains/aarch64:linux_aarch64")
 
 # PocketSphinx (v5.0.3)
 http_archive(

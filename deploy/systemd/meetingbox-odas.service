@@ -1,0 +1,17 @@
+[Unit]
+Description=MeetingBox ODAS (ReSpeaker SST on 127.0.0.1:9002)
+After=sound.target
+ConditionPathExists=/dev/snd
+
+[Service]
+Type=simple
+# The launcher discovers the ReSpeaker card from arecord -l and writes a
+# dsnoop config. It does not pass card = 1 to odaslive.
+ExecStart=/opt/meetingbox/scripts/odas_launch.sh
+Restart=on-failure
+RestartSec=2
+WorkingDirectory=/var/lib/meetingbox
+Environment=ODAS_STATE_DIR=/run/meetingbox
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+filegroup(
+    name = "odas_launch",
+    srcs = ["odas_launch.sh"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "pi_bringup",
+    srcs = ["pi_bringup.sh"],
+    visibility = ["//visibility:public"],
+)

@@ -1,1 +1,10 @@
-exports_files(["pocketsphinx.BUILD"])
+exports_files([
+    "microfrontend.BUILD",
+    "odas.BUILD",
+    "odas_json_sprintf.patch",
+    "onnxruntime.BUILD",
+    "pocketsphinx.BUILD",
+    "rgbmatrix.BUILD",
+    "sdl2.BUILD",
+    "whisper_repository.bzl",
+])

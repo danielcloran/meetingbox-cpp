@@ -78,6 +78,7 @@ cc_library(
         "timebox/kind.cpp",
         "timebox/mcp.cpp",
         "timebox/stream.cpp",
+        "timebox/talker.cpp",
     ],
     copts = ["-std=c++17"],
     linkopts = ["-pthread"],
@@ -105,12 +106,87 @@ cc_binary(
     deps = [":timebox_host"],
 )
 
+cc_binary(
+    name = "voice_path",
+    srcs = ["voice_path_main.cpp"],
+    copts = ["-std=c++17"],
+    data = [
+        "//media:voice_fixtures",
+        "@openwakeword//:models",
+        "@whisper_tiny_q8//file:file",
+    ],
+    linkopts = ["-pthread"],
+    deps = ["//media:voice"],
+)
+
+cc_binary(
+    name = "wake_bench",
+    srcs = ["wake_bench.cpp"],
+    copts = ["-std=c++17"],
+    data = [
+        "//media:voice_fixtures",
+        "@openwakeword//:models",
+    ] + select({
+        "@platforms//cpu:aarch64": ["@microwakeword_arm64//:hey_jarvis"],
+        "//conditions:default": ["@microwakeword_x64//:hey_jarvis"],
+    }),
+    linkopts = ["-pthread"],
+    deps = ["//media:voice_wake"],
+)
+
+cc_test(
+    name = "wake_engines_test",
+    size = "medium",
+    srcs = ["wake_bench.cpp"],
+    copts = ["-std=c++17"],
+    data = [
+        "//media:voice_fixtures",
+        "@openwakeword//:models",
+    ] + select({
+        "@platforms//cpu:aarch64": ["@microwakeword_arm64//:hey_jarvis"],
+        "//conditions:default": ["@microwakeword_x64//:hey_jarvis"],
+    }),
+    linkopts = ["-pthread"],
+    deps = ["//media:voice_wake"],
+)
+
+cc_test(
+    name = "voice_path_test",
+    size = "medium",
+    srcs = ["voice_path_test.cpp"],
+    copts = ["-std=c++17"],
+    data = [
+        "//media:voice_fixtures",
+        "@openwakeword//:models",
+        "@whisper_tiny_q8//file:file",
+    ],
+    linkopts = ["-pthread"],
+    deps = [
+        "//media:graphics",
+        "//media:voice",
+    ],
+)
+
+cc_binary(
+    name = "pi_meetingbox",
+    srcs = ["pi_meetingbox_main.cpp"],
+    copts = ["-std=c++17"],
+    linkopts = ["-pthread"],
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+        "//platforms:raspberry_pi",
+    ],
+    deps = ["//media:graphics"],
+)
+
 cc_test(
     name = "timebox_host_test",
     size = "small",
     srcs = [
         "timebox/host_test.cpp",
         "timebox/kind_test.cpp",
+        "timebox/talker_test.cpp",
     ],
     copts = ["-std=c++17"],
     linkopts = ["-pthread"],

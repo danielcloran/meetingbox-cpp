@@ -3,6 +3,7 @@
 #include "graphics/graphics.hpp"
 #include "graphics/timebox_timer.hpp"
 #include "timebox/font8x16.hpp"
+#include "timebox/talker.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -603,6 +604,62 @@ class SequenceKind : public ProcessKind {
   Ingest ingest_;
 };
 
+class TalkerKind : public ProcessKind {
+ public:
+  TalkerKind(const TalkerOptions &opt, std::string &error)
+      : tracker_(opt.mic_flip, opt.face_offset, opt.row_ms, opt.view) {
+    if (opt.sst_port >= 0) {
+      listener_ = std::make_unique<talker::SstListener>(tracker_, opt.sst_port, error);
+      if (!error.empty())
+        listener_.reset();
+    }
+  }
+
+  const char *name() const override { return "talker"; }
+  bool indefinite() const override { return true; }
+  bool finished() const override { return false; }
+  int sst_port() const override { return listener_ ? listener_->port() : -1; }
+  std::string talker_view() const override { return tracker_.view(); }
+
+  void advance(long long dt_ms) override { tracker_.advance(dt_ms); }
+
+  void render(std::vector<uint8_t> &frame) const override { tracker_.render(frame); }
+
+  std::string set_params(const TimeboxParams &params) override {
+    if (params.has_speed || params.has_direction || params.has_fps || params.has_color)
+      return "talker has no playback params";
+    if (params.has_loop && !params.loop)
+      return "talker has no expiry";
+    if (!params.has_view && !params.has_mic_flip && !params.has_face_offset && !params.has_row_ms) {
+      if (params.has_loop)
+        return {};
+      return "no params";
+    }
+    if (params.has_view && params.view != "cumulative" && params.view != "timeline")
+      return "view must be cumulative or timeline";
+    if (params.has_row_ms && (params.row_ms < 20 || params.row_ms > 3600000))
+      return "row_ms must be 20..3600000";
+    if (params.has_view)
+      tracker_.set_view(params.view);
+    if (params.has_mic_flip || params.has_face_offset) {
+      const bool flip = params.has_mic_flip ? params.mic_flip : tracker_.mic_flip();
+      const int offset = params.has_face_offset ? params.face_offset : tracker_.face_offset();
+      // Later frames use the new calibration. Columns already summed stay
+      // where they were written.
+      tracker_.set_calibration(flip, offset);
+    }
+    if (params.has_row_ms)
+      tracker_.set_row_ms(params.row_ms);
+    return {};
+  }
+
+ private:
+  // tracker_ is declared first so the listener thread is joined before the
+  // tracker mutex is destroyed.
+  talker::Tracker tracker_;
+  std::unique_ptr<talker::SstListener> listener_;
+};
+
 int direction_value(const std::string &text, std::string &error) {
   if (text.empty() || text == "left")
     return 1;
@@ -617,9 +674,10 @@ int direction_value(const std::string &text, std::string &error) {
 std::unique_ptr<ProcessKind> create_process_kind(const std::string &kind, int seconds,
                                                 double speed_px_s, const std::string &direction,
                                                 bool loop, double fps, int host_period_ms,
-                                                bool indefinite, std::string &error) {
-  if (indefinite && kind != "tape") {
-    error = "only a tape can be indefinite";
+                                                bool indefinite, std::string &error,
+                                                const TalkerOptions *talker) {
+  if (indefinite && kind != "tape" && kind != "talker") {
+    error = "only a tape or a talker can be indefinite";
     return nullptr;
   }
   if (kind == "timer") {
@@ -649,6 +707,25 @@ std::unique_ptr<ProcessKind> create_process_kind(const std::string &kind, int se
     }
     return std::make_unique<SequenceKind>(fps, loop, host_period_ms);
   }
-  error = "kind must be timer, paint, tape, or sequence";
+  if (kind == "talker") {
+    TalkerOptions opt = talker != nullptr ? *talker : TalkerOptions{};
+    if (opt.view != "cumulative" && opt.view != "timeline") {
+      error = "view must be cumulative or timeline";
+      return nullptr;
+    }
+    if (opt.row_ms < 20 || opt.row_ms > 3600000) {
+      error = "row_ms must be 20..3600000";
+      return nullptr;
+    }
+    if (opt.sst_port < -1 || opt.sst_port > 65535) {
+      error = "sst_port must be -1, 0, or 1..65535";
+      return nullptr;
+    }
+    auto proc = std::make_unique<TalkerKind>(opt, error);
+    if (!error.empty())
+      return nullptr;
+    return proc;
+  }
+  error = "kind must be timer, paint, tape, sequence, or talker";
   return nullptr;
 }
