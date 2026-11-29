@@ -13,7 +13,7 @@ Clients push frames. The present thread copies the focused 320×64 slot and neve
 
 A frame is packed RGB888, 320×64 (61440 bytes), five 64×64 panels: `Left | Front | Top | Right | Back`. The lid is panel index 2, the center of the unfolded cross.
 
-`timer` uses `InterruptTimer` and the existing faces (blue row-fade on the walls, spiral on the lid). `paint` only stores the latest frame a client pushed. `tape` scrolls one uploaded strip (any width, 64 rows, RGB888) at a speed in pixels per second. `sequence` plays uploaded 320×64 frames at a requested fps, capped at the 50 Hz tick. All four kinds share one tick, the same 8 slots, and the same reap: a timer that hits zero, a tape that scrolls off without looping, or a sequence that finishes a once-through is removed on that tick and frees its slot. If it was focused, focus clears and the last frame stays on the LEDs until the next show or start. `timebox_start` also drops finished processes before it allocates, and still fails when 8 live processes remain.
+`timer` uses `InterruptTimer` and the existing faces (blue row-fade on the walls, spiral on the lid). `paint` only stores the latest frame a client pushed. `tape` scrolls one uploaded strip (any width, 64 rows, RGB888) at a speed in pixels per second. `sequence` plays uploaded 320×64 frames at a requested fps, capped at the 50 Hz tick. All four kinds share one tick, the same 8 slots, and the same reap: a timer that hits zero, a tape that scrolls off without looping, or a sequence that finishes a once-through is removed on that tick and frees its slot. A tape started with `indefinite: true` has no expiry. It loops until `timebox_stop`, the reap path never removes it, and it still occupies one of the 8 slots. If a finished process was focused, focus clears and the last frame stays on the LEDs until the next show or start. `timebox_start` also drops finished processes before it allocates. It does not drop an indefinite tape. Eight live processes still fail.
 
 A running tape or sequence takes a small update on the next present. `timebox_update_text` draws the host 8×16 font into the source. `timebox_patch_region` replaces a rectangle (one price, or one sequence frame via `frame_index`). `timebox_set_params` changes speed, direction, loop, fps, or a color multiply. None of these restarts the process or re-uploads the strip. The same three calls are on the loopback stream (newline JSON, no JSON-RPC envelope) for updates that cannot wait on a tool round-trip.
 
@@ -27,14 +27,14 @@ bazel run //src:timebox_mcp
 
 Newline-delimited JSON-RPC on stdin, responses on stdout, logs on stderr. On master the present thread is headless SDL (`SDL_VIDEODRIVER=dummy` when that variable is unset). It does not open the HUB75 driver and it does not open `ws2811`.
 
-The present loop also listens on `127.0.0.1:7391` unless `TIMEBOX_STREAM_PORT` is set (`-1` turns it off, `0` picks a free port). One connection, one JSON object per line, field `op` of `update_text`, `patch_region`, `set_params`, `upload`, `status`, or `ping`. The arguments match the tools below. `TIMEBOX_PRESENT_LOG` appends `count, steady_ns, system_ns, frame_seq` for each present.
+The present loop also listens on `127.0.0.1:7391` unless `TIMEBOX_STREAM_PORT` is set (`-1` turns it off, `0` picks a free port). One connection at a time, one JSON object per line, field `op` of `update_text`, `patch_region`, `set_params`, `upload`, `start`, `stop`, `list`, `snapshot`, `status`, or `ping`. `stop` and `snapshot` take `id` or `name`. `start` takes the same fields as `timebox_start`, including `indefinite`. The arguments match the tools below. `TIMEBOX_PRESENT_LOG` appends `count, steady_ns, system_ns, frame_seq` for each present.
 
 ## Tools
 
 - `timebox_status` — focus, process count, frames the present thread has shown
 - `timebox_list_processes`
-- `timebox_start` — `kind` (`timer`, `paint`, `tape`, or `sequence`), `name`, optional `seconds` (timer default 60), optional `focus` (default true). Tape also takes `speed_px_s` (default 60), `direction` (`left` or `right`, default `left`), and `loop` (default true). Sequence takes `fps` (default 10, capped at 50) and `loop`. Focusing does not stop anyone else.
-- `timebox_stop` — `id` or `name`
+- `timebox_start` — `kind` (`timer`, `paint`, `tape`, or `sequence`), `name`, optional `seconds` (timer default 60), optional `focus` (default true). Tape also takes `speed_px_s` (default 60), `direction` (`left` or `right`, default `left`), `loop` (default true), and `indefinite` (default false). `indefinite` is tape only: the strip loops and is never reaped. Sequence takes `fps` (default 10, capped at 50) and `loop`. Focusing does not stop anyone else.
+- `timebox_stop` — `id` or `name`. `timebox_stop` with name `ticker` is how the stock tape is removed.
 - `timebox_show` — `id` or `name`. Switches the LEDs only.
 - `timebox_paint_frame` — `process_id` and `frame_base64` (raw RGB888 bytes). Paint processes only. Unchanged: a short buffer is rejected, and a timer, tape, or sequence is rejected.
 - `timebox_upload` — `process_id`, `data_base64`, `total_bytes`, optional `offset` and `width`. Tape bytes are `width*64*3` with width 1..8192. Sequence bytes are `N*61440` frames, N 1..64. Chunks may arrive out of order. The previous picture stays up until the last byte, so a quote refresh does not restart the scroll.
@@ -43,7 +43,36 @@ The present loop also listens on `127.0.0.1:7391` unless `TIMEBOX_STREAM_PORT` i
 - `timebox_set_params` — any of `speed_px_s`, `direction`, `loop`, `fps`, and `color` `{r,g,b}`. Color multiplies source channels by `channel/255`. `255,255,255` is identity.
 - `timebox_snapshot` — focused process, or pass `id` / `name`
 
-`left` means the strip moves toward smaller x (the usual ticker). A non-looping tape is reaped once the strip has left the 320-wide window. A non-looping sequence is reaped after the last frame has been held for one frame period.
+`left` means the strip moves toward smaller x (the usual ticker). A non-looping tape is reaped once the strip has left the 320-wide window. A non-looping sequence is reaped after the last frame has been held for one frame period. An indefinite tape ignores a later `loop: false`; that `timebox_set_params` call is rejected and the slot stays.
+
+## NYSE ticker feeder
+
+`tools/ticker_feeder/ticker_feeder.py` is a long-running feeder for one indefinite tape named `ticker`. It uses the Python standard library only. It draws the strip rails once, uploads that strip once, and starts the tape with `indefinite: true`. Later quote changes are `update_text` and `set_params` on the loopback stream. It does not upload the strip again unless the host restarts or the `ticker` process is gone, in which case it creates the process and uploads once. After `timebox_stop ticker` (or `ticker_feeder.py stop`) it does not create the process again.
+
+Quotes come from the Yahoo Finance chart endpoint, which needs no API key:
+
+`https://query1.finance.yahoo.com/v8/finance/chart/SYMBOL?interval=1d&range=5d`
+
+The price is `regularMarketPrice` and the move is `regularMarketChangePercent`. If that host fails, the feeder tries `query2.finance.yahoo.com` with the same path. If both fail, it keeps the last good prices (seeded from `examples/nyse_quotes.json` until the first success) and backs off. Stooq's CSV URL returned HTTP 404 from the network this feeder was written against, and Yahoo's v7 quote URL returned HTTP 401, so neither is used.
+
+The feeder polls every 15–60 seconds (`--interval`, default 30) on weekdays from 09:30 to 16:00 America/New_York. That window is the zoneinfo database when it is installed, and the US daylight-saving rule otherwise. Outside that window the status cell reads `CLOSE` and the network is not polled. Holidays that fall on a weekday are not on a separate calendar. A replay or sim source (`--source sim`, `--source replay`) can still push a price change while the clock says `CLOSE`, which is how a closed market can show a live edit.
+
+```bash
+bazel build //src:timebox_mcp
+python3 tools/ticker_feeder/ticker_feeder.py --interval 30
+python3 tools/ticker_feeder/timebox_stop ticker
+```
+
+`timebox_stop ticker` writes the stop file and sends `{"op":"stop","name":"ticker"}` to `127.0.0.1:7391`. The running feeder sees the stop file and exits without starting `ticker` again. `python3 tools/ticker_feeder/ticker_feeder.py stop` does the same thing. Starting the feeder again clears the stop file and brings the tape back.
+
+`tools/ticker_feeder/ticker-feeder.service` is a systemd unit. `ExecStart` runs the feeder. `ExecStop` runs the stop command. `Restart=on-failure` does not bring it back after that stop, because the feeder exits 0. Copy the unit, point the paths at this checkout, then:
+
+```bash
+sudo systemctl enable --now ticker-feeder.service
+sudo systemctl stop ticker-feeder.service
+```
+
+The stop file defaults to `~/.local/state/meetingbox/ticker.stopped`. The unit uses `/run/timebox/ticker.stopped`. Both commands must see the same `TICKER_STOP_FILE`.
 
 ## Two-process demo
 

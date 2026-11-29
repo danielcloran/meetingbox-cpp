@@ -295,18 +295,22 @@ class PaintKind : public ProcessKind {
 
 class TapeKind : public ProcessKind {
  public:
-  TapeKind(double speed_px_s, int direction, bool loop)
-      : direction_(direction), loop_(loop), speed_upx_s_(speed_to_micro(speed_px_s)) {}
+  TapeKind(double speed_px_s, int direction, bool loop, bool indefinite)
+      : direction_(direction),
+        loop_(loop || indefinite),
+        indefinite_(indefinite),
+        speed_upx_s_(speed_to_micro(speed_px_s)) {}
 
   const char *name() const override { return "tape"; }
-  bool finished() const override { return finished_; }
+  bool indefinite() const override { return indefinite_; }
+  bool finished() const override { return indefinite_ ? false : finished_; }
   int content_width() const override { return width_; }
 
   int scroll_px() const override {
     if (width_ <= 0)
       return 0;
     const int64_t origin = floor_div(offset_upx_, kMicro);
-    if (loop_)
+    if (loop_ || indefinite_)
       return positive_mod(origin, width_);
     if (origin > 1000000000 || origin < -1000000000)
       return 0;
@@ -314,13 +318,15 @@ class TapeKind : public ProcessKind {
   }
 
   void advance(long long dt_ms) override {
-    if (finished_ || width_ <= 0 || dt_ms <= 0 || speed_upx_s_ == 0)
+    if ((!indefinite_ && finished_) || width_ <= 0 || dt_ms <= 0 || speed_upx_s_ == 0)
       return;
     if (dt_ms > 24LL * 3600 * 1000)
       dt_ms = 24LL * 3600 * 1000;
     const __int128 delta = static_cast<__int128>(direction_) * speed_upx_s_ * dt_ms / 1000;
     offset_upx_ += static_cast<int64_t>(delta);
-    if (loop_) {
+    // Indefinite tapes loop forever. They never set finished_, so the reap
+    // path has nothing to remove until timebox_stop.
+    if (loop_ || indefinite_) {
       wrap_offset();
       return;
     }
@@ -341,7 +347,7 @@ class TapeKind : public ProcessKind {
       for (int x = 0; x < kWidth; ++x) {
         const int64_t src = origin + x;
         int sx = 0;
-        if (loop_) {
+        if (loop_ || indefinite_) {
           sx = positive_mod(src, width_);
         } else if (src < 0 || src >= width_) {
           continue;
@@ -397,6 +403,8 @@ class TapeKind : public ProcessKind {
   std::string set_params(const TimeboxParams &params) override {
     if (params.has_fps)
       return "tape has no fps";
+    if (params.has_loop && indefinite_ && !params.loop)
+      return "indefinite tape has no expiry";
     if (!params.has_speed && !params.has_direction && !params.has_loop && !params.has_color)
       return "no params";
     if (params.has_speed) {
@@ -444,6 +452,7 @@ class TapeKind : public ProcessKind {
 
   int direction_ = 1;
   bool loop_ = true;
+  bool indefinite_ = false;
   bool finished_ = false;
   int width_ = 0;
   int64_t speed_upx_s_ = 0;
@@ -608,7 +617,11 @@ int direction_value(const std::string &text, std::string &error) {
 std::unique_ptr<ProcessKind> create_process_kind(const std::string &kind, int seconds,
                                                 double speed_px_s, const std::string &direction,
                                                 bool loop, double fps, int host_period_ms,
-                                                std::string &error) {
+                                                bool indefinite, std::string &error) {
+  if (indefinite && kind != "tape") {
+    error = "only a tape can be indefinite";
+    return nullptr;
+  }
   if (kind == "timer") {
     const int sec = seconds < 0 ? kDefaultTimerSeconds : seconds;
     if (sec <= 0 || sec > kMaxTimerSeconds) {
@@ -627,7 +640,7 @@ std::unique_ptr<ProcessKind> create_process_kind(const std::string &kind, int se
     const int dir = direction_value(direction, error);
     if (!error.empty())
       return nullptr;
-    return std::make_unique<TapeKind>(speed_px_s, dir, loop);
+    return std::make_unique<TapeKind>(speed_px_s, dir, loop, indefinite);
   }
   if (kind == "sequence") {
     if (!(fps >= 1.0 && fps <= 240.0)) {

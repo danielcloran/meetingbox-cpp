@@ -7,8 +7,9 @@
 
 class TimeboxHost;
 
-// One long-lived TCP connection of newline-delimited JSON. Same updates as
-// the MCP tools, without a JSON-RPC envelope, so a price change is one write.
+// One TCP connection at a time, newline-delimited JSON. Same updates as the
+// MCP tools, without a JSON-RPC envelope, so a price change is one write.
+// Also start, stop (by id or name), list, snapshot, status, and ping.
 // Bound to 127.0.0.1. port 0 asks the kernel for a free port.
 class TimeboxStream {
  public:
