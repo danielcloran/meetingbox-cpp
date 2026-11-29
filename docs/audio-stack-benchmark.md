@@ -71,4 +71,15 @@ Open source wins on this product. Cost is zero and the audio never leaves the bo
 
 The binary defaults to microWakeWord plus whisper.cpp tiny. openWakeWord remains `--wake=openwakeword`. The C++ scores on the original ten clips match: 5/5 true accept, 0/5 false accept. The harder negatives are where they differ, and microWakeWord is the one that rejects them.
 
-Arm64 latency and RSS for this linked build are the `audio-bench` job on this pull request (`ubuntu-24.04-arm`), artifact `audio-bench-arm64`, files `microwakeword.json`, `openwakeword.json`, and `wake_bench.json`. The host C++ accept/reject above is already measured. The older arm64 table further up is the previous Python harness on the ten clips, not this binary. The numbers from this pull request's arm64 job are recorded in the section "This pull request, arm64" once that job finishes.
+## This pull request, arm64
+
+GitHub `ubuntu-24.04-arm`, run [46324172696](https://github.com/danielcloran/meetingbox-cpp/actions/runs/46324172696), artifact `audio-bench-arm64`. Same machine class as the table above: Azure kernel `7.0.0-1020-azure`, 4 CPUs, not a Raspberry Pi. `uname` was that kernel on `aarch64`.
+
+One process per engine (the same harness as the older table). The scan now includes the four harder negatives, so it is 14 clips, not 10. RSS is `ru_maxrss` of that process.
+
+| Engine | Fixture | Harder negatives | Latency | RSS | Weights |
+| --- | --- | --- | --- | --- | --- |
+| openWakeWord hey_jarvis_v0.1 | 5/5 true accept, 0/5 false accept | 1/4 false accept (`hard_hey_jarred.wav`) | 1.313 s for 14 clips | 223 MB | 1.27 MB classifier + 2.42 MB mel and embedding |
+| microWakeWord hey_jarvis | 5/5, 0/5 | 0/4 | 0.077 s for 14 clips | 33 MB | 52 KB |
+
+The linked C++ binary `//src:wake_bench` on that same runner agreed: microWakeWord 5/5 and 0/5 with 0/4 harder false accepts, openWakeWord 5/5 and 0/5 with 1/4. Both engines ran in one process, so that process RSS is 986 MB and its wall time is 5.63 s. That figure is not a per-engine RSS. The per-engine latency and RSS are the two rows above.
