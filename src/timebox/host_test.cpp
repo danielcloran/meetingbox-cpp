@@ -497,12 +497,15 @@ void test_finished_timers_free_slots() {
 
 }  // namespace
 
+int run_kind_tests();
+
 int main() {
   test_two_processes_focus_and_paint();
   test_mcp_tools();
   test_interrupt_timer_advances();
   test_present_does_not_block();
   test_finished_timers_free_slots();
+  g_failures += run_kind_tests();
   if (g_failures != 0) {
     std::cerr << g_failures << " timebox host checks failed\n";
     return 1;
