@@ -1,0 +1,126 @@
+# aarch64 HUB75 link proof, the host voice-path test, and the audio benchmark.
+name: Pi path
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: pi-path-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  voice-path:
+    name: Host voice path
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: bazel-contrib/setup-bazel@0.19.1
+        with:
+          bazelisk-version: "1.28.1"
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}-host
+          repository-cache: true
+          cache-save: ${{ github.event_name != 'pull_request' }}
+      - name: Wake word, whisper, command
+        run: bazel test //src:voice_path_test --test_output=errors
+
+  hub75-aarch64:
+    name: aarch64 HUB75 link
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Cross compiler
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user-static
+      - uses: bazel-contrib/setup-bazel@0.19.1
+        with:
+          bazelisk-version: "1.28.1"
+          bazelisk-cache: true
+          disk-cache: ${{ github.workflow }}-pi
+          repository-cache: true
+          cache-save: ${{ github.event_name != 'pull_request' }}
+      - name: Build --config=pi
+        run: bazel build --config=pi //src:pi_meetingbox
+      - name: Show the binary is aarch64 and links HUB75
+        run: |
+          set -euo pipefail
+          bin=bazel-bin/src/pi_meetingbox
+          file "$bin" | tee /tmp/pi-file.txt
+          file "$bin" | grep -q 'ARM aarch64'
+          aarch64-linux-gnu-nm -C "$bin" | tee /tmp/pi-nm.txt >/dev/null
+          grep -q 'CreateMatrixFromOptions' /tmp/pi-nm.txt
+          grep -q 'Renderer::initialize' /tmp/pi-nm.txt
+          if grep -q 'ws2811_init' /tmp/pi-nm.txt; then echo 'ws281x is linked'; exit 1; fi
+          if grep -q 'SDL_Init' /tmp/pi-nm.txt; then echo 'SDL_Init is linked'; exit 1; fi
+          strings "$bin" | grep -q 'FM6126A'
+          # The selection log is on stderr. Capture it. qemu's exit code is the guest's.
+          timeout 20 qemu-aarch64-static -L /usr/aarch64-linux-gnu "$bin" --present=check > /tmp/pi-check.txt 2>&1
+          cat /tmp/pi-check.txt
+          grep -q 'present=hub75' /tmp/pi-check.txt
+          grep -q 'hub75_device=closed' /tmp/pi-check.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pi-binary-proof
+          path: |
+            /tmp/pi-file.txt
+            /tmp/pi-nm.txt
+            /tmp/pi-check.txt
+
+  audio-bench:
+    name: Audio benchmark on arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Tools and Python packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-pip python3-venv cmake g++ unzip bzip2 time
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q numpy openwakeword==0.4.0 onnxruntime pymicro-wakeword vosk sherpa-onnx
+      - name: Models and whisper.cpp
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/models"
+          curl -fsSL -o "$HOME/models/vosk.zip" https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+          unzip -q "$HOME/models/vosk.zip" -d "$HOME/models"
+          curl -fL --retry 3 -o "$HOME/models/ggml-tiny-q8_0.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q8_0.bin
+          curl -fL --retry 3 -o "$HOME/models/ggml-base-q8_0.bin" https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q8_0.bin
+          curl -fL --retry 3 -o "$HOME/models/sherpa.tar.bz2" https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17.tar.bz2
+          tar -xf "$HOME/models/sherpa.tar.bz2" -C "$HOME/models"
+          git clone --depth 1 https://github.com/ggml-org/whisper.cpp "$HOME/whisper.cpp"
+          cmake -S "$HOME/whisper.cpp" -B "$HOME/whisper.cpp/build" -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF -DGGML_NATIVE=OFF
+          cmake --build "$HOME/whisper.cpp/build" -j"$(nproc)"
+      - name: Measure
+        run: |
+          set -euo pipefail
+          source /tmp/venv/bin/activate
+          export VOSK_MODEL="$HOME/models/vosk-model-small-en-us-0.15"
+          export SHERPA_DIR="$HOME/models/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17"
+          export WHISPER_CLI="$HOME/whisper.cpp/build/bin/whisper-cli"
+          mkdir -p "$RUNNER_TEMP/bench"
+          uname -a | tee "$RUNNER_TEMP/bench/uname.txt"
+          nproc | tee "$RUNNER_TEMP/bench/nproc.txt"
+          python3 tools/audio_bench/bench.py --engine openwakeword | tee "$RUNNER_TEMP/bench/openwakeword.json"
+          python3 tools/audio_bench/bench.py --engine microwakeword | tee "$RUNNER_TEMP/bench/microwakeword.json"
+          python3 tools/audio_bench/bench.py --engine vosk | tee "$RUNNER_TEMP/bench/vosk.json"
+          python3 tools/audio_bench/bench.py --engine sherpa | tee "$RUNNER_TEMP/bench/sherpa.json"
+          python3 tools/audio_bench/bench.py --engine whisper --whisper-model "$HOME/models/ggml-tiny-q8_0.bin" | tee "$RUNNER_TEMP/bench/whisper-tiny.json"
+          python3 tools/audio_bench/bench.py --engine whisper --whisper-model "$HOME/models/ggml-base-q8_0.bin" | tee "$RUNNER_TEMP/bench/whisper-base.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audio-bench-arm64
+          path: ${{ runner.temp }}/bench

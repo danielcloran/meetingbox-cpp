@@ -1,0 +1,16 @@
+{
+  "sample_rate": 16000,
+  "wake_phrase": "hey jarvis",
+  "clips": [
+    {"file": "hey_jarvis_start_timer_guy.wav", "wake": true, "command": "start timer", "noise": "clean", "stt_start_s": 1.04},
+    {"file": "hey_jarvis_show_red_jenny.wav", "wake": true, "command": "show red", "noise": "clean", "stt_start_s": 0.88},
+    {"file": "hey_jarvis_stop_guy.wav", "wake": true, "command": "stop", "noise": "clean", "stt_start_s": 1.04},
+    {"file": "hey_jarvis_start_timer_guy_noise10db.wav", "wake": true, "command": "start timer", "noise": "pink 10 dB SNR", "stt_start_s": 0.96},
+    {"file": "hey_jarvis_start_timer_guy_overlap.wav", "wake": true, "command": "start timer", "noise": "other speech at 6 dB SNR", "stt_start_s": 0.96},
+    {"file": "no_wake_start_timer_jenny.wav", "wake": false, "command": null, "noise": "clean command, no wake"},
+    {"file": "no_wake_meeting_guy.wav", "wake": false, "command": null, "noise": "clean meeting speech"},
+    {"file": "no_wake_hey_google_jenny.wav", "wake": false, "command": null, "noise": "different wake phrase"},
+    {"file": "background_speech_guy.wav", "wake": false, "command": null, "noise": "background speech only"},
+    {"file": "noise_only.wav", "wake": false, "command": null, "noise": "pink noise"}
+  ]
+}

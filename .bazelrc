@@ -1,0 +1,10 @@
+# Host SDL build is the default. --config=pi is the HUB75 present path.
+# On an x86_64 machine this cross-compiles with the registered aarch64 toolchain.
+# On a Pi the same flag selects HUB75 and the machine's own gcc (the cross
+# toolchain's exec platform is x86_64, so it does not match).
+build:pi --platforms=//platforms:raspberry_pi_platform
+build:pi --//media:matrix_driver=hub75
+build:pi --extra_toolchains=//toolchains/aarch64:linux_aarch64
+# The cross compiler lives in /usr, outside the sandbox.
+build:pi --spawn_strategy=standalone
+build:pi --genrule_strategy=standalone

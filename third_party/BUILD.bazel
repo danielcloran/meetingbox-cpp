@@ -1,1 +1,7 @@
-exports_files(["pocketsphinx.BUILD"])
+exports_files([
+    "onnxruntime.BUILD",
+    "pocketsphinx.BUILD",
+    "rgbmatrix.BUILD",
+    "sdl2.BUILD",
+    "whisper_repository.bzl",
+])

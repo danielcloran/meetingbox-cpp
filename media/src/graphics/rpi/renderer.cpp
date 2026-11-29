@@ -49,6 +49,20 @@ void Renderer::initialize()
 
     runtime_opt.gpio_slowdown = 4;
 
+    // Log the options that were just assigned. stderr, because an MCP host owns stdout.
+    std::cerr << "present=hub75 driver=rpi-rgb-led-matrix"
+              << " hardware_mapping=" << defaults.hardware_mapping
+              << " panel_type=" << defaults.panel_type
+              << " rows=" << defaults.rows
+              << " cols=" << defaults.cols
+              << " chain_length=" << defaults.chain_length
+              << " parallel=" << defaults.parallel
+              << " led_rgb_sequence=" << defaults.led_rgb_sequence
+              << " pwm_lsb_nanoseconds=" << defaults.pwm_lsb_nanoseconds
+              << " show_refresh_rate=" << (defaults.show_refresh_rate ? "true" : "false")
+              << " gpio_slowdown=" << runtime_opt.gpio_slowdown
+              << std::endl;
+
     canvas = CreateMatrixFromOptions(defaults, runtime_opt);
     if (canvas == NULL)
     {
