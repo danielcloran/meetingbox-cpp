@@ -23,6 +23,10 @@ struct TimeboxText {
   uint8_t bg_b = 0;
   // Sequence frame to edit. -1 is the frame on screen. Tape ignores this.
   int frame_index = -1;
+  // Glyph box to clear before drawing, in pixels. 0 uses the new text's own
+  // width. A narrower replacement sets this to the old text's width so the
+  // leftover cells are erased. It must be at least the new text's width.
+  int box_w = 0;
 };
 
 struct TimeboxPatch {

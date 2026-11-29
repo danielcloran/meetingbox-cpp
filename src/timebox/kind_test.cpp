@@ -408,6 +408,207 @@ void test_live_update_text_patch_and_params() {
   expect(frame[0] == 9 && frame[1] == 8 && frame[2] == 7, "the swapped frame is the one on screen");
 }
 
+const uint8_t *test_glyph(uint32_t cp) {
+  if (cp >= static_cast<uint32_t>(kFontFirst) && cp <= static_cast<uint32_t>(kFontLast))
+    return kFont8x16[cp - kFontFirst];
+  if (cp == 0x25B2)
+    return kFontArrowUp;
+  if (cp == 0x25BC)
+    return kFontArrowDown;
+  return nullptr;
+}
+
+// Independent of TimeboxHost. Paints the full 8x16 cell, and clears box_w when
+// that is wider than the new text, matching a from-scratch render of the tape.
+std::string paint_glyph_box(std::vector<uint8_t> &buf, int buf_w, int x, int y, const std::string &text,
+                            int box_w, uint8_t r, uint8_t g, uint8_t b) {
+  std::vector<uint32_t> glyphs;
+  size_t index = 0;
+  while (index < text.size()) {
+    const auto byte = static_cast<unsigned char>(text[index]);
+    uint32_t cp = 0;
+    if (byte < 0x80) {
+      cp = byte;
+      ++index;
+    } else if ((byte & 0xF0) == 0xE0 && index + 2 < text.size()) {
+      cp = (static_cast<uint32_t>(byte & 0x0F) << 12) |
+           (static_cast<uint32_t>(static_cast<unsigned char>(text[index + 1]) & 0x3F) << 6) |
+           static_cast<uint32_t>(static_cast<unsigned char>(text[index + 2]) & 0x3F);
+      index += 3;
+    } else {
+      return "bad oracle text";
+    }
+    if (test_glyph(cp) == nullptr)
+      return "bad oracle glyph";
+    glyphs.push_back(cp);
+  }
+  const int text_w = static_cast<int>(glyphs.size()) * kFontW;
+  const int clear_w = box_w == 0 ? text_w : box_w;
+  for (int gy = 0; gy < kFontH; ++gy) {
+    for (int gx = 0; gx < clear_w; ++gx) {
+      uint8_t *px = buf.data() + (static_cast<size_t>(y + gy) * static_cast<size_t>(buf_w) +
+                                  static_cast<size_t>(x + gx)) *
+                                     3;
+      px[0] = px[1] = px[2] = 0;
+    }
+  }
+  for (size_t i = 0; i < glyphs.size(); ++i) {
+    const uint8_t *rows = test_glyph(glyphs[i]);
+    for (int gy = 0; gy < kFontH; ++gy) {
+      const uint8_t bits = rows[gy];
+      for (int gx = 0; gx < kFontW; ++gx) {
+        if ((bits & (0x80 >> gx)) == 0)
+          continue;
+        uint8_t *px = buf.data() + (static_cast<size_t>(y + gy) * static_cast<size_t>(buf_w) +
+                                    static_cast<size_t>(x + static_cast<int>(i) * kFontW + gx)) *
+                                       3;
+        px[0] = r;
+        px[1] = g;
+        px[2] = b;
+      }
+    }
+  }
+  return {};
+}
+
+std::vector<uint8_t> crop_box(const std::vector<uint8_t> &src, int buf_w, int x, int y, int w, int h) {
+  std::vector<uint8_t> out(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
+  for (int row = 0; row < h; ++row) {
+    std::memcpy(out.data() + static_cast<size_t>(row) * static_cast<size_t>(w) * 3,
+                src.data() + (static_cast<size_t>(y + row) * static_cast<size_t>(buf_w) + static_cast<size_t>(x)) * 3,
+                static_cast<size_t>(w) * 3);
+  }
+  return out;
+}
+
+void test_glyph_box_matches_full_render() {
+  constexpr int kStripW = 320;
+  constexpr int kTextY = 8;
+  constexpr int kPriceX = 40;
+  constexpr int kFieldW = 8 * kFontW;
+  constexpr int kSuffixX = kPriceX + kFieldW;
+  const std::string suffix_up = " \xE2\x96\xB2" "1.2%";
+  const std::string suffix_down = " \xE2\x96\xBC" "0.2%";
+
+  auto quote = [&](const std::string &price, const std::string &suffix) {
+    std::vector<uint8_t> strip(static_cast<size_t>(kStripW) * TimeboxHost::kHeight * 3, 0);
+    expect(paint_glyph_box(strip, kStripW, 0, kTextY, "AAPL ", 0, 255, 170, 0).empty(), "oracle symbol");
+    expect(paint_glyph_box(strip, kStripW, kPriceX, kTextY, price, kFieldW, 230, 230, 230).empty(), "oracle price");
+    expect(paint_glyph_box(strip, kStripW, kSuffixX, kTextY, suffix, 0, 0, 230, 60).empty(), "oracle suffix");
+    return strip;
+  };
+
+  const std::vector<uint8_t> original = quote("358.54", suffix_up);
+  const std::vector<uint8_t> same_width = quote("361.20", suffix_up);
+  const std::vector<uint8_t> narrower = quote("9.50", suffix_up);
+  const std::vector<uint8_t> wider = quote("1234.50", suffix_up);
+  const std::vector<uint8_t> with_down = quote("361.20", suffix_down);
+
+  TimeboxHost host;
+  TimeboxProcess tape;
+  expect(host.start_process("tape", "glyphs", -1, true, &tape, 0, "left", true).empty(), "start glyph tape");
+  expect(upload_all(host, tape.id, original, kStripW), "upload the original quote");
+  std::vector<uint8_t> frame;
+  expect(host.snapshot(tape.id, "", &frame, nullptr).empty(), "snapshot original");
+  expect(frame == original, "a full-width strip at offset 0 is the rendered frame");
+
+  auto replace_price = [&](const std::string &price) {
+    TimeboxText text;
+    text.x = kPriceX;
+    text.y = kTextY;
+    text.text = price;
+    text.box_w = kFieldW;
+    text.r = 230;
+    text.g = 230;
+    text.b = 230;
+    return host.update_text(tape.id, text, nullptr);
+  };
+
+  expect(replace_price("361.20").empty(), "update_text same-width price");
+  expect(host.snapshot(tape.id, "", &frame, nullptr).empty(), "snapshot 361.20");
+  expect(frame == same_width, "361.20 matches a full re-render, including the decimal");
+
+  const int dot_cell = kPriceX + 3 * kFontW;
+  const uint8_t dot_row = kFont8x16['.' - kFontFirst][10];
+  int dot_bit = -1;
+  for (int bit = 0; bit < 8; ++bit) {
+    if (dot_row & (0x80 >> bit)) {
+      dot_bit = bit;
+      break;
+    }
+  }
+  expect(dot_bit >= 0, "the decimal glyph has ink");
+  const size_t dot_at =
+      (static_cast<size_t>(kTextY + 10) * kStripW + static_cast<size_t>(dot_cell + dot_bit)) * 3;
+  expect(frame[dot_at] == 230 && frame[dot_at + 1] == 230 && frame[dot_at + 2] == 230,
+         "the decimal point is inside the glyph cell");
+
+  expect(replace_price("9.50").empty(), "update_text narrower price");
+  expect(host.snapshot(tape.id, "", &frame, nullptr).empty(), "snapshot narrower");
+  expect(frame == narrower, "a narrower price clears the old glyphs");
+
+  expect(replace_price("1234.50").empty(), "update_text wider price");
+  expect(host.snapshot(tape.id, "", &frame, nullptr).empty(), "snapshot wider");
+  expect(frame == wider, "a wider price is not clipped by the old box");
+
+  TimeboxText too_small = {};
+  too_small.x = kPriceX;
+  too_small.y = kTextY;
+  too_small.text = "1234.50";
+  too_small.box_w = kFontW;
+  const std::string rejected = host.update_text(tape.id, too_small, nullptr);
+  expect(rejected.find("glyph box") != std::string::npos, "a short box is rejected: " + rejected);
+  expect(host.snapshot(tape.id, "", &frame, nullptr).empty(), "snapshot after reject");
+  expect(frame == wider, "a rejected update leaves the tape alone");
+
+  const std::vector<uint8_t> price_box = crop_box(same_width, kStripW, kPriceX, kTextY, kFieldW, kFontH);
+  TimeboxPatch patch;
+  patch.x = kPriceX;
+  patch.y = kTextY;
+  patch.w = kFieldW;
+  patch.h = kFontH;
+  patch.rgb = price_box.data();
+  patch.nbytes = price_box.size();
+  expect(host.patch_region(tape.id, patch, nullptr).empty(), "patch_region the full price box");
+  expect(host.snapshot(tape.id, "", &frame, nullptr).empty(), "snapshot patched price");
+  expect(frame == same_width, "patch_region of the full glyph box matches the re-render");
+
+  const std::vector<uint8_t> narrow_box = crop_box(narrower, kStripW, kPriceX, kTextY, kFieldW, kFontH);
+  patch.rgb = narrow_box.data();
+  patch.nbytes = narrow_box.size();
+  expect(host.patch_region(tape.id, patch, nullptr).empty(), "patch a narrower price box");
+  expect(host.snapshot(tape.id, "", &frame, nullptr).empty(), "snapshot patched narrower");
+  expect(frame == narrower, "a narrower patch covers the old wider glyphs");
+
+  TimeboxText arrow;
+  arrow.x = kSuffixX;
+  arrow.y = kTextY;
+  arrow.text = suffix_down;
+  arrow.r = 0;
+  arrow.g = 230;
+  arrow.b = 60;
+  // Same glyph count as " ▲1.2%": space, arrow, digit, dot, digit, percent.
+  arrow.box_w = 6 * kFontW;
+  expect(host.update_text(tape.id, arrow, nullptr).empty(), "update_text the arrow");
+  // The price is still the narrower "9.50" from the patch above, and the suffix changes.
+  const std::vector<uint8_t> narrow_down = quote("9.50", suffix_down);
+  expect(host.snapshot(tape.id, "", &frame, nullptr).empty(), "snapshot arrow");
+  expect(frame == narrow_down, "▲ and ▼ replacements match a full re-render");
+
+  int arrow_bit = -1;
+  for (int bit = 0; bit < 8; ++bit) {
+    if (kFontArrowDown[6] & (0x80 >> bit)) {
+      arrow_bit = bit;
+      break;
+    }
+  }
+  expect(arrow_bit >= 0, "the down arrow has ink");
+  const size_t arrow_at =
+      (static_cast<size_t>(kTextY + 6) * kStripW + static_cast<size_t>(kSuffixX + kFontW + arrow_bit)) * 3;
+  expect(frame[arrow_at] == 0 && frame[arrow_at + 1] == 230 && frame[arrow_at + 2] == 60,
+         "the ▼ glyph is fully inside its cell");
+}
+
 void test_chunked_upload_and_stream() {
   TimeboxHost host;
   TimeboxProcess tape;
@@ -507,6 +708,7 @@ int run_kind_tests() {
   test_sequence_timing_and_host_rate_cap();
   test_sequence_once_reaps_and_frees_the_table();
   test_live_update_text_patch_and_params();
+  test_glyph_box_matches_full_render();
   test_chunked_upload_and_stream();
   if (g_failures == 0)
     std::cout << "PASS tape offset, wrap, sequence timing, reap, live update, stream\n";

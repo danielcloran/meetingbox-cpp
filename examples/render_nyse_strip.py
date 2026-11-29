@@ -61,6 +61,12 @@ def main():
     out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/nyse")
     out_dir.mkdir(parents=True, exist_ok=True)
     font = ImageFont.truetype(FONT_PATH, 22)
+    ascent, descent = font.getmetrics()
+    # Full em box. A tight textbbox drops the bearing above the ink and, once
+    # the new string is drawn at y=0 inside that short box, clips the baseline
+    # where the decimal point and the bottoms of 2 and 0 sit.
+    cell_h = ascent + descent
+    text_y = 18
     measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     segs = segments(quotes)
     text_w = sum(int(measure.textlength(text, font=font)) for text, _ in segs)
@@ -72,26 +78,28 @@ def main():
     draw.fontmode = "1"
     rails(draw, width)
     x = lead
-    price_box = None
+    price_x = None
+    old_price = None
     for text, color in segs:
         span = int(measure.textlength(text, font=font))
-        if price_box is None and text[0].isdigit():
-            bbox = draw.textbbox((x, 18), text.rstrip(), font=font)
-            price_box = [bbox[0], bbox[1], bbox[2], bbox[3]]
-        draw.text((x, 18), text, font=font, fill=color)
+        if price_x is None and text[0].isdigit():
+            price_x = x
+            old_price = text.rstrip()
+        draw.text((x, text_y), text, font=font, fill=color)
         x += span
     crisp(tape)
 
     new_price = "361.20"
-    left, top, right, bottom = price_box
-    # Cover the old digits even if the new string is narrower.
-    patch_w = max(right - left, int(measure.textlength(new_price, font=font)) + 2)
-    patch_h = bottom - top
-    patch = Image.new("RGB", (patch_w, patch_h))
+    old_w = int(measure.textlength(old_price, font=font))
+    new_w = int(measure.textlength(new_price, font=font))
+    # Union of the two glyph boxes, same origin and baseline as the strip.
+    patch_w = max(old_w, new_w)
+    patch = Image.new("RGB", (patch_w, cell_h))
     patch_draw = ImageDraw.Draw(patch)
     patch_draw.fontmode = "1"
     patch_draw.text((0, 0), new_price, font=font, fill=GREEN)
     crisp(patch)
+    left, top = price_x, text_y
 
     tape.save(out_dir / "strip.png")
     patch.save(out_dir / "patch.png")
@@ -103,7 +111,7 @@ def main():
         "x": left,
         "y": top,
         "w": patch_w,
-        "h": patch_h,
+        "h": cell_h,
         "old_price": f"{quotes[0]['price']:.2f}",
         "new_price": new_price,
         "symbol": quotes[0]["sym"],

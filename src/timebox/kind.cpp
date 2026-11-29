@@ -77,35 +77,103 @@ std::string ingest_chunk(Ingest &ingest, int offset, int total, int width, const
   return {};
 }
 
-std::string draw_text_rgb(std::vector<uint8_t> &buf, int buf_w, int buf_h, const TimeboxText &text) {
-  if (text.text.empty())
+// One glyph. ASCII uses the 8x16 table. ▲ and ▼ are the extra cells.
+const uint8_t *glyph_rows(uint32_t cp) {
+  if (cp >= static_cast<uint32_t>(kFontFirst) && cp <= static_cast<uint32_t>(kFontLast))
+    return kFont8x16[cp - kFontFirst];
+  if (cp == 0x25B2)
+    return kFontArrowUp;
+  if (cp == 0x25BC)
+    return kFontArrowDown;
+  return nullptr;
+}
+
+bool next_codepoint(const std::string &text, size_t &index, uint32_t &cp) {
+  if (index >= text.size())
+    return false;
+  const auto byte = static_cast<unsigned char>(text[index]);
+  if (byte < 0x80) {
+    cp = byte;
+    ++index;
+    return true;
+  }
+  if ((byte & 0xF0) == 0xE0 && index + 2 < text.size()) {
+    const auto b1 = static_cast<unsigned char>(text[index + 1]);
+    const auto b2 = static_cast<unsigned char>(text[index + 2]);
+    if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80)
+      return false;
+    cp = (static_cast<uint32_t>(byte & 0x0F) << 12) | (static_cast<uint32_t>(b1 & 0x3F) << 6) |
+         static_cast<uint32_t>(b2 & 0x3F);
+    index += 3;
+    return true;
+  }
+  return false;
+}
+
+std::string decode_glyphs(const std::string &text, std::vector<uint32_t> &glyphs) {
+  glyphs.clear();
+  size_t index = 0;
+  while (index < text.size()) {
+    uint32_t cp = 0;
+    if (!next_codepoint(text, index, cp) || glyph_rows(cp) == nullptr)
+      return "text must be printable ASCII or ▲/▼";
+    glyphs.push_back(cp);
+    if (glyphs.size() > static_cast<size_t>(ProcessKind::kMaxTextChars))
+      return "text is too long";
+  }
+  if (glyphs.empty())
     return "text is empty";
-  if (text.text.size() > static_cast<size_t>(ProcessKind::kMaxTextChars))
-    return "text is too long";
-  const int pix_w = static_cast<int>(text.text.size()) * kFontW;
-  if (text.x < 0 || text.y < 0 || text.x > buf_w - pix_w || text.y > buf_h - kFontH)
+  return {};
+}
+
+// Clears the union of the old and new glyph boxes, then draws every row of
+// each cell. A tight ink crop drops the baseline, which is where '.' lives
+// and where '2' and '0' differ from '7' and 'A'.
+std::string draw_text_rgb(std::vector<uint8_t> &buf, int buf_w, int buf_h, const TimeboxText &text) {
+  std::vector<uint32_t> glyphs;
+  const std::string decoded = decode_glyphs(text.text, glyphs);
+  if (!decoded.empty())
+    return decoded;
+  const int text_w = static_cast<int>(glyphs.size()) * kFontW;
+  if (text.box_w < 0)
+    return "glyph box does not cover the text";
+  const int clear_w = text.box_w == 0 ? text_w : text.box_w;
+  if (clear_w < text_w)
+    return "glyph box does not cover the text";
+  if (text.x < 0 || text.y < 0 || text.x > buf_w - clear_w || text.y > buf_h - kFontH)
     return "text does not fit";
-  for (size_t i = 0; i < text.text.size(); ++i) {
-    const unsigned char ch = static_cast<unsigned char>(text.text[i]);
-    if (ch < kFontFirst || ch > kFontLast)
-      return "text must be printable ASCII";
-    const uint8_t *rows = kFont8x16[ch - kFontFirst];
+  for (int gy = 0; gy < kFontH; ++gy) {
+    uint8_t *row = buf.data() + (static_cast<size_t>(text.y + gy) * static_cast<size_t>(buf_w) +
+                                 static_cast<size_t>(text.x)) *
+                                    3;
+    for (int gx = 0; gx < clear_w; ++gx) {
+      row[gx * 3] = text.bg_r;
+      row[gx * 3 + 1] = text.bg_g;
+      row[gx * 3 + 2] = text.bg_b;
+    }
+  }
+  for (size_t i = 0; i < glyphs.size(); ++i) {
+    const uint8_t *rows = glyph_rows(glyphs[i]);
     for (int gy = 0; gy < kFontH; ++gy) {
       const uint8_t bits = rows[gy];
       for (int gx = 0; gx < kFontW; ++gx) {
-        const bool on = (bits & (0x80 >> gx)) != 0;
+        if ((bits & (0x80 >> gx)) == 0)
+          continue;
         uint8_t *px = buf.data() + (static_cast<size_t>(text.y + gy) * static_cast<size_t>(buf_w) +
                                     static_cast<size_t>(text.x + static_cast<int>(i) * kFontW + gx)) *
                                        3;
-        px[0] = on ? text.r : text.bg_r;
-        px[1] = on ? text.g : text.bg_g;
-        px[2] = on ? text.b : text.bg_b;
+        px[0] = text.r;
+        px[1] = text.g;
+        px[2] = text.b;
       }
     }
   }
   return {};
 }
 
+// Copies every row of the rectangle. For a text change the rectangle is the
+// full glyph box of the wider string (cell width times the longer length,
+// and the full cell height), not the tight ink of either string.
 std::string patch_rgb(std::vector<uint8_t> &buf, int buf_w, int buf_h, const TimeboxPatch &patch) {
   if (patch.w <= 0 || patch.h <= 0)
     return "patch does not fit";

@@ -38,8 +38,8 @@ The present loop also listens on `127.0.0.1:7391` unless `TIMEBOX_STREAM_PORT` i
 - `timebox_show` — `id` or `name`. Switches the LEDs only.
 - `timebox_paint_frame` — `process_id` and `frame_base64` (raw RGB888 bytes). Paint processes only. Unchanged: a short buffer is rejected, and a timer, tape, or sequence is rejected.
 - `timebox_upload` — `process_id`, `data_base64`, `total_bytes`, optional `offset` and `width`. Tape bytes are `width*64*3` with width 1..8192. Sequence bytes are `N*61440` frames, N 1..64. Chunks may arrive out of order. The previous picture stays up until the last byte, so a quote refresh does not restart the scroll.
-- `timebox_update_text` — `process_id`, `text`, optional `x`, `y`, `r`, `g`, `b`, `bg_r`, `bg_g`, `bg_b`, `frame_index`. Printable ASCII in the host 8×16 font. The cell is cleared to the background first.
-- `timebox_patch_region` — `process_id`, `x`, `y`, `w`, `h`, `pixels_base64`, optional `frame_index`. Packed RGB888, `w*h*3` bytes. `frame_index` swaps one sequence frame; `-1` is the frame on screen.
+- `timebox_update_text` — `process_id`, `text`, optional `x`, `y`, `r`, `g`, `b`, `bg_r`, `bg_g`, `bg_b`, `frame_index`, `box_w`. Printable ASCII plus `▲`/`▼`, each glyph a full 8×16 cell (the decimal point sits in that cell). `box_w` is the glyph box to clear; set it to the old width when the new text is narrower. It must be at least the new text's width, so a wider string is not clipped.
+- `timebox_patch_region` — `process_id`, `x`, `y`, `w`, `h`, `pixels_base64`, optional `frame_index`. Packed RGB888, `w*h*3` bytes, every row. For text, `w` and `h` are the full glyph box of the wider string (same origin and baseline as the text it replaces), not a tight crop of the ink. `frame_index` swaps one sequence frame; `-1` is the frame on screen.
 - `timebox_set_params` — any of `speed_px_s`, `direction`, `loop`, `fps`, and `color` `{r,g,b}`. Color multiplies source channels by `channel/255`. `255,255,255` is identity.
 - `timebox_snapshot` — focused process, or pass `id` / `name`
 

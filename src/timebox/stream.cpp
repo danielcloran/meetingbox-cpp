@@ -128,6 +128,7 @@ std::string handle_line(TimeboxHost &host, const std::string &line) {
     text.y = field_int(root, "y", 0);
     text.text = root["text"].asString();
     text.frame_index = field_int(root, "frame_index", -1);
+    text.box_w = field_int(root, "box_w", 0);
     std::string error;
     if (root.isMember("r") || root.isMember("g") || root.isMember("b")) {
       if (!color_byte(root.get("r", 255), text.r, error) || !color_byte(root.get("g", 255), text.g, error) ||

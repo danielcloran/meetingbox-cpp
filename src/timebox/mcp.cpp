@@ -255,8 +255,11 @@ Json::Value tool_list() {
   text_props["bg_g"] = prop("integer", "Cell background green. Default 0.");
   text_props["bg_b"] = prop("integer", "Cell background blue. Default 0.");
   text_props["frame_index"] = prop("integer", "Sequence frame to edit. Default -1, the frame on screen.");
+  text_props["box_w"] = prop(
+      "integer",
+      "Glyph box to clear, in pixels. 0 uses the new text width. Set this to the old width when the new text is narrower so leftover glyphs are erased. Must be at least the new text width. Each glyph is a full 8x16 cell, including '.' and ▲/▼.");
   add("timebox_update_text",
-      "Change text on a running tape, sequence, or paint process. Draws into the source pixels and rebuilds the slot before returning. The present thread shows it on the next tick. Does not re-upload or restart.",
+      "Change text on a running tape, sequence, or paint process. Clears the full glyph box (the wider of the old and new strings, every row of the 8x16 cell) and draws into it. The present thread shows it on the next tick. Does not re-upload or restart.",
       schema(std::move(text_props), {"process_id", "text"}));
 
   Json::Value patch_props;
@@ -268,7 +271,7 @@ Json::Value tool_list() {
   patch_props["pixels_base64"] = prop("string", "Packed RGB888, w*h*3 bytes, row-major.");
   patch_props["frame_index"] = prop("integer", "Sequence frame to edit. Default -1, the frame on screen. Use this to swap one frame.");
   add("timebox_patch_region",
-      "Replace a rectangle of source pixels on a running process. Use it for a price or any region that the 8x16 font does not cover. Applied before the call returns; the next present shows it.",
+      "Replace a rectangle of source pixels on a running process. For a price, w and h are the full glyph box of the wider string, not the tight ink of either price. Applied before the call returns; the next present shows it.",
       schema(std::move(patch_props), {"process_id", "w", "h", "pixels_base64"}));
 
   Json::Value param_props;
@@ -487,6 +490,7 @@ Json::Value call_tool(TimeboxHost &host, const Json::Value &id, const Json::Valu
     text.x = args.isMember("x") && args["x"].isInt() ? args["x"].asInt() : 0;
     text.y = args.isMember("y") && args["y"].isInt() ? args["y"].asInt() : 0;
     text.frame_index = args.isMember("frame_index") && args["frame_index"].isInt() ? args["frame_index"].asInt() : -1;
+    text.box_w = args.isMember("box_w") && args["box_w"].isInt() ? args["box_w"].asInt() : 0;
     std::string error = channel("r", 255, text.r);
     if (error.empty())
       error = channel("g", 255, text.g);
