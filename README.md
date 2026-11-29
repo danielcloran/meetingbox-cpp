@@ -2,7 +2,7 @@
 
 TimeBox / MeetingBox targets a Raspberry Pi with a microphone and a physical HUB75 LED matrix. The panels are FM6126A 64×64 modules, chain length 2 and parallel 3, driven by [rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix) (`hardware_mapping` `regular`, `gpio_slowdown` 4, LED order `BGR`). SDL is the demo and the default host only. The strip, the chain map, and a power note are in [docs/hardware.md](docs/hardware.md).
 
-The Pi present select is not on master. It is open pull request [#7](https://github.com/danielcloran/meetingbox-cpp/pull/7). Until that lands, the command below is the SDL host.
+`--config=pi` builds the HUB75 present path (`//src:pi_meetingbox`) and the voice path (`//src:voice_path`: openWakeWord "hey jarvis", then whisper.cpp tiny). The host command below stays SDL. What is real and what is not is in [docs/pi-path-audit.md](docs/pi-path-audit.md). The Pi steps are in [docs/pi-bringup-checklist.md](docs/pi-bringup-checklist.md). The engine comparison is in [docs/audio-stack-benchmark.md](docs/audio-stack-benchmark.md).
 
 **Do not use `@rpi_ws281x` or the GPIO 18 `ws2811` path.** That driver targets a WS2811/WS2812B string. These panels are HUB75. Master still contains that code. See [docs/hardware.md](docs/hardware.md#do-not-use-ws281x).
 

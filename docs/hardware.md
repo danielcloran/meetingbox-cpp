@@ -12,9 +12,9 @@ bazel run //src:timebox_mcp
 
 That is the SDL / host demo. `TimeboxHost::present_loop` in `src/timebox/host.cpp` constructs `graphics::SDL2Renderer` and calls `init_capture()`. If `SDL_VIDEODRIVER` is unset, the loop sets it to `dummy`. Logs go to stderr. JSON-RPC stays on stdout. A late frame leaves the previous pixels in place.
 
-The select that presents those frames on the HUB75 matrix is not on master. It is open pull request [#7](https://github.com/danielcloran/meetingbox-cpp/pull/7) (`cursor/hub75-present-select-a2fd`). That pull request keeps `//src:timebox_mcp` as the host and is unmerged. This document does not add a `--config=pi` flag and does not add an aarch64 CI job.
+`--config=pi` selects that driver for `//src:pi_meetingbox` and `//src:voice_path`. The audit is [pi-path-audit.md](pi-path-audit.md). Pull request [#7](https://github.com/danielcloran/meetingbox-cpp/pull/7) is a separate unmerged branch and is not changed here. `//src:timebox_mcp` still constructs `SDL2Renderer` and is the host present path, not the Pi binary.
 
-Until #7 is on master, `//src:timebox_mcp` does not compile `media/src/graphics/rpi/renderer.cpp`. That file is the in-tree HUB75 driver. It is not a `srcs` entry on master (`media/BUILD.bazel` builds `graphics.cpp` for the graphics library). The mapper header sits in the `include/graphics/**/*.hpp` glob, and no file master compiles includes it.
+`media/src/graphics/rpi/renderer.cpp` is a `srcs` entry of `//media:graphics` only when `--//media:matrix_driver=hub75`. The option values in that file are the FM6126A defaults below.
 
 ## Strip layout
 
@@ -114,11 +114,7 @@ Nothing in the mapper writes the left cell of the third row.
 
 The panels are HUB75. The `@rpi_ws281x` path is the wrong hardware and must not be used.
 
-On master it is still wired:
-
-- `MODULE.bazel` fetches `jgarff/rpi_ws281x` (commit `7fc8914ba08f862351ab64c810c9d31190cf6c1a`) and comments it as WS2812B LED control.
-- `//media:graphics` selects `@rpi_ws281x//:ws2811` and `-DRASPBERRY_PI` when `//media:raspberry_pi` matches (`@platforms//os:linux` and `@platforms//cpu:aarch64`) in `media/BUILD.bazel`.
-- `graphics::initialize` in `media/src/graphics/graphics.cpp` then constructs `RpiRenderer`, which calls `ws2811_init`.
+The fetch is still in `MODULE.bazel`, and `RpiRenderer::init` in `media/src/graphics/graphics.cpp` still calls `ws2811_init` if that file is compiled with `-DRASPBERRY_PI`. `--config=pi` does not compile `graphics.cpp` and does not link `ws2811_init`. A default build (no flag) is SDL, including on aarch64.
 
 That init is a single WS2811 string, not five HUB75 panels:
 

@@ -6,7 +6,9 @@
 #include <memory>
 #include <cstdint>
 #include <atomic>
+#ifndef TIMEBOX_HUB75
 #include <SDL2/SDL.h>
+#endif
 
 // LED Matrix dimensions. Five 64x64 panels in one horizontal strip.
 const int LED_WIDTH = 320;
@@ -88,6 +90,7 @@ namespace graphics
     // Uses SDL_VIDEODRIVER=dummy when that variable is unset.
     bool capture_painted_box(const GraphicsContext& strip, GraphicsContext& box, std::string& error);
     
+#ifndef TIMEBOX_HUB75
     // Platform-specific renderer
     class Renderer
     {
@@ -145,14 +148,27 @@ namespace graphics
         void* matrix_ __attribute__((unused)) = nullptr;  // RGBMatrix* - will be properly typed when we include the header
     };
     
-    // Main graphics interface
     extern std::unique_ptr<Renderer> renderer_;
+#endif  // !TIMEBOX_HUB75
+
+    // Main graphics interface. On the host these back onto SDL. Under
+    // --config=pi (TIMEBOX_HUB75) they back onto the HUB75 driver.
     extern std::unique_ptr<GraphicsContext> context_;
     extern std::atomic<bool> quit_;
-    
+
+    // "check" links the HUB75 driver and does not open /dev/mem.
+    // "pattern" and "hub75" call Renderer::initialize (FM6126A defaults).
+    void request_present(const std::string& mode);
     void initialize();
     void loop();
     void quit();
+
+#ifdef TIMEBOX_HUB75
+    bool hub75_device_open();
+    void hub75_blit(const GraphicsContext& strip);
+    // Keeps Renderer::initialize in the link so the FM6126A options are in the binary.
+    void hub75_anchor();
+#endif
     
     // Simplified interface for processes
     void display_message(const std::string& message);

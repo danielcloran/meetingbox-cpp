@@ -105,6 +105,49 @@ cc_binary(
     deps = [":timebox_host"],
 )
 
+cc_binary(
+    name = "voice_path",
+    srcs = ["voice_path_main.cpp"],
+    copts = ["-std=c++17"],
+    data = [
+        "//media:voice_fixtures",
+        "@openwakeword//:models",
+        "@whisper_tiny_q8//file:file",
+    ],
+    linkopts = ["-pthread"],
+    deps = ["//media:voice"],
+)
+
+cc_test(
+    name = "voice_path_test",
+    size = "medium",
+    srcs = ["voice_path_test.cpp"],
+    copts = ["-std=c++17"],
+    data = [
+        "//media:voice_fixtures",
+        "@openwakeword//:models",
+        "@whisper_tiny_q8//file:file",
+    ],
+    linkopts = ["-pthread"],
+    deps = [
+        "//media:graphics",
+        "//media:voice",
+    ],
+)
+
+cc_binary(
+    name = "pi_meetingbox",
+    srcs = ["pi_meetingbox_main.cpp"],
+    copts = ["-std=c++17"],
+    linkopts = ["-pthread"],
+    target_compatible_with = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+        "//platforms:raspberry_pi",
+    ],
+    deps = ["//media:graphics"],
+)
+
 cc_test(
     name = "timebox_host_test",
     size = "small",

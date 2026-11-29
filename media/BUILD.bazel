@@ -1,14 +1,29 @@
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 
 package(default_visibility = ["//visibility:public"])
 
-# Reference to the Raspberry Pi config setting
+# Reference to the Raspberry Pi config setting.
+# This still matches any linux aarch64 build. --config=pi does not use it
+# for the present path. The HUB75 select is :hub75, below.
 config_setting(
     name = "raspberry_pi",
     constraint_values = [
         "@platforms//os:linux",
         "@platforms//cpu:aarch64",
     ],
+)
+
+# --config=pi sets this to hub75. The default host stays on SDL.
+string_flag(
+    name = "matrix_driver",
+    build_setting_default = "sdl",
+    values = ["sdl", "hub75"],
+)
+
+config_setting(
+    name = "hub75",
+    flag_values = {":matrix_driver": "hub75"},
 )
 
 
@@ -72,9 +87,17 @@ cc_library(
     name = "graphics",
     srcs = [
         "src/graphics/box_layout.cpp",
-        "src/graphics/graphics.cpp",
+        "src/graphics/graphics_context.cpp",
         "src/graphics/timebox_timer.cpp",
-    ],
+    ] + select({
+        ":hub75": [
+            "src/graphics/rpi/hub75_graphics.cpp",
+            "src/graphics/rpi/renderer.cpp",
+        ],
+        "//conditions:default": [
+            "src/graphics/graphics.cpp",
+        ],
+    }),
     hdrs = glob([
         "include/graphics/**/*.hpp",
     ]),
@@ -84,7 +107,7 @@ cc_library(
         "@fmt//:fmt",
         "@spdlog//:spdlog",
     ] + select({
-        ":raspberry_pi": ["@rpi_ws281x//:ws2811"],
+        ":hub75": ["@rpi_rgb_led_matrix//:rgbmatrix"],
         "//conditions:default": ["@sdl2//:sdl2"],
     }),
     data = [
@@ -93,7 +116,23 @@ cc_library(
     copts = [
         "-std=c++17",
     ] + select({
-        ":raspberry_pi": ["-DRASPBERRY_PI"],
+        ":hub75": [
+            "-DTIMEBOX_HUB75",
+            "-ffunction-sections",
+            "-fdata-sections",
+        ],
+        "//conditions:default": [],
+    }),
+    defines = select({
+        ":hub75": ["TIMEBOX_HUB75"],
+        "//conditions:default": [],
+    }),
+    includes = select({
+        ":hub75": ["src/graphics/rpi/sdl_stub"],
+        "//conditions:default": [],
+    }),
+    linkopts = select({
+        ":hub75": ["-Wl,--gc-sections", "-lrt", "-lm", "-lpthread"],
         "//conditions:default": [],
     }),
     # SDL2 is the Bazel-built static library (@sdl2). No system SDL package.
@@ -108,6 +147,40 @@ cc_library(
         ":graphics",
     ],
     visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "voice_fixtures",
+    srcs = glob(["testdata/audio/*.wav"]),
+)
+
+# openWakeWord hey_jarvis + whisper.cpp tiny. Host and native Pi.
+# Not part of the x86_64 -> aarch64 cross link (whisper.cpp is built for the
+# machine that fetches it).
+cc_library(
+    name = "voice",
+    srcs = [
+        "src/audio/command.cpp",
+        "src/audio/openwakeword.cpp",
+        "src/audio/runfiles.cpp",
+        "src/audio/stt_whisper.cpp",
+        "src/audio/voice.cpp",
+        "src/audio/wav_file.cpp",
+    ],
+    hdrs = glob(["include/audio/**/*.hpp"]),
+    strip_include_prefix = "include",
+    copts = ["-std=c++17"],
+    linkopts = ["-pthread"],
+    data = [
+        ":voice_fixtures",
+        "@openwakeword//:models",
+        "@whisper_tiny_q8//file:file",
+    ],
+    deps = [
+        ":graphics",
+        "@onnxruntime//:onnxruntime",
+        "@whisper_cpp//:whisper",
+    ],
 )
 
 # Standalone graphics test binary.

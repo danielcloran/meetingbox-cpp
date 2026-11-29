@@ -1,6 +1,6 @@
 # Default-host (SDL) gate for the Bazel build that already works on master.
-# Raspberry Pi, HUB75, --config=pi, and aarch64 cross-builds are not part of
-# this workflow. They wait on the open select PR.
+# Host SDL tests. The HUB75 cross build and the voice-path test also run in
+# pi-path.yml.
 name: SDL host
 
 on:
@@ -61,7 +61,7 @@ jobs:
           test "${actual}" = "${expected}"
 
       - name: Test the default host
-        run: bazel test //src:timebox_host_test //media:box_layout_test //media:timer_paint_test
+        run: bazel test //src:timebox_host_test //src:voice_path_test //media:box_layout_test //media:timer_paint_test
 
       - name: Build the MCP server
         run: bazel build //src:timebox_mcp
