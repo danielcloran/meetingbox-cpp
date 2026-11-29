@@ -10,14 +10,15 @@ microWakeWord's `hey_jarvis.tflite` (Apache-2.0, 52 KB) matched every accept and
 
 ## How the numbers were taken
 
-Accuracy below is from one process per engine over the ten clips (five should wake, five should not). Speech-to-text sees only the audio after the wake time in the manifest, then the same command parser as the binary (`start`+`timer`, `red`, `stop`).
+One process per engine over the ten clips (five should wake, five should not). Speech-to-text sees only the audio after the wake time in the manifest, then the same command parser as the binary (`start`+`timer`, `red`, `stop`).
 
-Two machines:
+The latency and RSS table is the `audio-bench` job on GitHub-hosted `ubuntu-24.04-arm`, run [46316204959](https://github.com/danielcloran/meetingbox-cpp/actions/runs/46316204959), artifact `audio-bench-arm64`. `uname` was:
 
-| Machine | Role |
-| --- | --- |
-| x86_64, 4 cores, this build VM | Script check. Accuracy for these fixed-point and ONNX models is not a CPU question. Latency and RSS here are **not** Pi numbers. |
-| GitHub-hosted `ubuntu-24.04-arm` (job `audio-bench` in `.github/workflows/pi-path.yml`) | The aarch64 measurement. It is a Graviton runner, not a Raspberry Pi, and it is not qemu. Latency, CPU, and RSS in the aarch64 table come from that job's `audio-bench-arm64` artifact. |
+```text
+Linux runnervmu7lcj 7.0.0-1020-azure #21~24.04.2-Ubuntu SMP PREEMPT Tue Nov 10 01:19:17 UTC 2026 aarch64 aarch64 aarch64 GNU/Linux
+```
+
+That is an Azure aarch64 runner with 4 CPUs. It is not a Raspberry Pi and it is not qemu. The harness did not sample CPU%. Each engine is one process, so the wall time below is how long that process was busy, not a percent of the four cores.
 
 Qemu was used only to execute `pi_meetingbox --present=check`. That timing is not in this table.
 
@@ -43,20 +44,20 @@ Speech to text, five command tails (clean, 10 dB pink noise, overlapping speech)
 
 Vosk misses: "show red" came back "the show read", and the overlap clip was not a command. Whisper tiny got "Show Red." and "Start timer." on the overlap clip. Sherpa's 20M streaming model returned empty or a fragment (`ER`, `T TIMER`) even after `input_finished` and half a second of silence. That is this model and this API, not a claim about every zipformer.
 
-## Speed and size
+## Speed and size on aarch64
 
-x86_64 smoke (4 cores, **not a Pi**). RSS is peak resident of that engine's process. Wake scan is the five-plus-five clips after one warmup. STT time is the mean of the five tails.
+GitHub `ubuntu-24.04-arm`, Azure kernel, 4 CPUs. Not a Pi. RSS is `ru_maxrss` of that engine's process (whisper's figure is the `whisper-cli` process). Wake latency is the wall time to scan all 10 clips after one warmup. STT latency is the mean of the five command tails.
 
-| Engine | Scan or mean STT | RSS | Weights |
-| --- | --- | --- | --- |
-| openWakeWord | 0.43 s for all 10 clips | 280 MB | 1.3 MB classifier + 2.4 MB mel and embedding |
-| microWakeWord | 0.051 s for all 10 clips | 33 MB | 52 KB |
-| whisper.cpp tiny q8_0 | 0.23 s mean tail | see arm job (the CLI's own RSS; the parent process is not the model) | 42 MB |
-| whisper.cpp base q8_0 | 0.37 s mean tail | see arm job | 78 MB |
-| Vosk small-en-us 0.15 | 0.55 s mean tail | 200 MB | about 40 MB unpacked |
-| sherpa-onnx en-20M | 0.05 s mean tail, and the text was wrong | 121 MB | the 20M streaming pack |
+| Engine | Result | Latency | RSS | Weights |
+| --- | --- | --- | --- | --- |
+| openWakeWord hey_jarvis_v0.1 | 5/5 true accept, 0/5 false accept | 0.787 s for 10 clips | 221 MB | 1.27 MB classifier + 2.42 MB mel and embedding |
+| microWakeWord hey_jarvis | 5/5, 0/5 | 0.049 s for 10 clips | 32 MB | 52 KB |
+| whisper.cpp tiny q8_0 | 5/5 commands, WER 0 | 0.504 s mean tail | 137 MB | 41.5 MB |
+| whisper.cpp base q8_0 | 5/5, WER 0 | 1.012 s mean tail | 215 MB | 78.0 MB |
+| Vosk small-en-us 0.15 | 3/5, mean WER 1.0 | 0.506 s mean tail | 191 MB | 67.6 MB unpacked |
+| sherpa-onnx zipformer en-20M | 0/5, mean WER 0.9 | 0.127 s mean tail | 211 MB | 130 MB |
 
-The aarch64 rows (latency, CPU%, RSS) are whatever `audio-bench` on `ubuntu-24.04-arm` prints. Those JSON files are the artifact `audio-bench-arm64`. If that job failed, these x86 rows are the only timings, and they are the wrong machine for a Pi estimate.
+CPU% was not in the JSON. The same accepts showed up on the x86_64 build VM; only the wall times above are the arm64 run. openWakeWord's first-hit time moved earlier on some clips under the runner's ONNX Runtime (0.40 s vs 1.04 s on the clean Guy clip). The accept/reject did not change. The C++ binary was checked against the reference library on x86_64, at 1.04 s and 0.96 s.
 
 ## Cited, not measured
 

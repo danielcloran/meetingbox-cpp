@@ -64,7 +64,9 @@ jobs:
           if grep -q 'ws2811_init' /tmp/pi-nm.txt; then echo 'ws281x is linked'; exit 1; fi
           if grep -q 'SDL_Init' /tmp/pi-nm.txt; then echo 'SDL_Init is linked'; exit 1; fi
           strings "$bin" | grep -q 'FM6126A'
-          timeout 20 qemu-aarch64-static -L /usr/aarch64-linux-gnu "$bin" --present=check | tee /tmp/pi-check.txt
+          # The selection log is on stderr. Capture it. qemu's exit code is the guest's.
+          timeout 20 qemu-aarch64-static -L /usr/aarch64-linux-gnu "$bin" --present=check > /tmp/pi-check.txt 2>&1
+          cat /tmp/pi-check.txt
           grep -q 'present=hub75' /tmp/pi-check.txt
           grep -q 'hub75_device=closed' /tmp/pi-check.txt
       - uses: actions/upload-artifact@v4
