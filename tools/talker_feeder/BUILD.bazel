@@ -1,6 +1,8 @@
 sh_test(
     name = "talker_e2e",
-    size = "small",
+    # The meeting playback plus host startup exceeds the 60 s small-test
+    # limit when the runner is also compiling whisper.
+    size = "medium",
     srcs = ["run_e2e.sh"],
     data = [
         "talker_feeder.py",
